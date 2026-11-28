@@ -64,6 +64,9 @@ export const TeacherHomeScreen = ({ navigation }: any) => {
 
   const loadDashboardData = useCallback(async () => {
     try {
+      // Ensure FCM / Expo device token is verified & synced with backend
+      notificationService.registerDeviceTokenWithBackend().catch(() => {});
+
       // 1. Timetable Schedule
       try {
         const schedule = await timetableService.getTodaySchedule(teacherId);

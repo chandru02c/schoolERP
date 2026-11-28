@@ -120,6 +120,8 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
   }, [activeStudent]);
 
   useEffect(() => {
+    // Ensure parent device token is synced with backend
+    notificationService.registerDeviceTokenWithBackend().catch(() => {});
     loadStudentModules();
   }, [loadStudentModules]);
 

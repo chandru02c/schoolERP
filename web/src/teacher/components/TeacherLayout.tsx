@@ -9,7 +9,7 @@ import {
   Box, Drawer, AppBar, Toolbar, Typography, IconButton, Avatar,
   List, ListItemButton, ListItemIcon, ListItemText, Tooltip, Badge,
   Divider, Menu, MenuItem, useMediaQuery, useTheme,
-  alpha, Chip, ListSubheader,
+  alpha, Chip, ListSubheader, Button,
 } from '@mui/material';
 import { Outlet, useNavigate, useLocation, useParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
@@ -43,6 +43,7 @@ import { RootState } from '../../redux/store';
 import { toggleSidebar } from '../../redux/slices/uiSlice';
 import { useAuth } from '../../hooks/useAuth';
 import { sessionService } from '../../utils/sessionService';
+import { notificationApi, WebNotification } from '../../api/notificationApi';
 import toast from 'react-hot-toast';
 
 const DRAWER_WIDTH = 270;
@@ -95,6 +96,7 @@ const getTeacherNavSections = (teacherId: string | number): NavSection[] => [
   {
     title: 'Communication',
     items: [
+      { label: 'Notifications', path: `/teacher/${teacherId}/notifications`, icon: <NotificationsIcon /> },
       { label: 'Announcements', path: `/teacher/${teacherId}/announcements`, icon: <CampaignIcon /> },
       // { label: 'Parent Communication', path: `/teacher/${teacherId}/parents`, icon: <ContactMailIcon /> },
     ],
@@ -142,6 +144,26 @@ export const TeacherLayout: React.FC = () => {
     sessionStorage.getItem('teacher_id') ||
     user?.id ||
     '2';
+
+  const [headerNotifs, setHeaderNotifs] = useState<WebNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+
+  const fetchTeacherNotifs = React.useCallback(async () => {
+    try {
+      const res = await notificationApi.getNotifications({
+        limit: 8,
+        user_id: Number(currentTeacherId),
+      });
+      setHeaderNotifs(res.notifications || []);
+      setUnreadCount(res.unread_count || 0);
+    } catch (err) {
+      console.warn('[TeacherLayout] Error loading notifications for header:', err);
+    }
+  }, [currentTeacherId]);
+
+  React.useEffect(() => {
+    fetchTeacherNotifs();
+  }, [fetchTeacherNotifs]);
 
   const teacherName =
     user?.name ||
@@ -382,14 +404,17 @@ export const TeacherLayout: React.FC = () => {
             {/* Notifications */}
             <Tooltip title="Notifications">
               <IconButton
-                onClick={(e) => setNotifAnchor(e.currentTarget)}
+                onClick={(e) => {
+                  setNotifAnchor(e.currentTarget);
+                  fetchTeacherNotifs();
+                }}
                 sx={{
                   bgcolor: 'rgba(241, 245, 249, 0.8)',
                   color: '#475569',
                   '&:hover': { bgcolor: '#E2E8F0', color: '#0F172A' },
                 }}
               >
-                <Badge badgeContent={3} color="error">
+                <Badge badgeContent={unreadCount} color="error">
                   <NotificationsIcon fontSize="small" />
                 </Badge>
               </IconButton>
@@ -444,45 +469,85 @@ export const TeacherLayout: React.FC = () => {
         open={Boolean(notifAnchor)}
         onClose={() => setNotifAnchor(null)}
         PaperProps={{
-          sx: { width: 320, borderRadius: 3, p: 1, boxShadow: '0 10px 30px rgba(0,0,0,0.1)' },
+          sx: { width: 340, maxHeight: 460, borderRadius: 3, p: 1, boxShadow: '0 10px 30px rgba(0,0,0,0.1)' },
         }}
       >
-        <Box sx={{ px: 2, py: 1 }}>
+        <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="subtitle2" fontWeight={800}>
-            Notifications
+            Notifications {unreadCount > 0 ? `(${unreadCount})` : ''}
           </Typography>
+          {unreadCount > 0 && (
+            <Button
+              size="small"
+              onClick={async () => {
+                await notificationApi.markAllAsRead(Number(currentTeacherId));
+                fetchTeacherNotifs();
+              }}
+              sx={{ fontSize: '0.72rem', textTransform: 'none', p: 0.5 }}
+            >
+              Mark all read
+            </Button>
+          )}
         </Box>
         <Divider sx={{ my: 0.5 }} />
-        <MenuItem onClick={() => setNotifAnchor(null)} sx={{ borderRadius: 2 }}>
-          <Box>
-            <Typography variant="body2" fontWeight={600}>
-              Class 10A Attendance Pending
-            </Typography>
+        {headerNotifs.length === 0 ? (
+          <Box sx={{ p: 2, textAlign: 'center' }}>
             <Typography variant="caption" color="text.secondary">
-              Period 1 attendance hasn't been marked yet
+              No notifications yet
             </Typography>
           </Box>
-        </MenuItem>
-        <MenuItem onClick={() => setNotifAnchor(null)} sx={{ borderRadius: 2 }}>
-          <Box>
-            <Typography variant="body2" fontWeight={600}>
-              New Parent Message
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Kiran Patel sent a leave note for Diya
-            </Typography>
-          </Box>
-        </MenuItem>
-        <MenuItem onClick={() => setNotifAnchor(null)} sx={{ borderRadius: 2 }}>
-          <Box>
-            <Typography variant="body2" fontWeight={600}>
-              Mid-term Exam Timetable
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Examination committee published schedule
-            </Typography>
-          </Box>
-        </MenuItem>
+        ) : (
+          headerNotifs.map((n) => (
+            <MenuItem
+              key={n.notification_id}
+              onClick={async () => {
+                if (!n.is_read) {
+                  await notificationApi.markAsRead(n.notification_id, Number(currentTeacherId));
+                  fetchTeacherNotifs();
+                }
+                setNotifAnchor(null);
+                if (n.notification_type?.startsWith('TEACHER_LEAVE')) {
+                  navigate(`/teacher/${currentTeacherId}/leave`);
+                } else {
+                  navigate(`/teacher/${currentTeacherId}/notifications`);
+                }
+              }}
+              sx={{
+                borderRadius: 2,
+                mb: 0.5,
+                bgcolor: n.is_read ? 'transparent' : 'rgba(13, 148, 136, 0.08)',
+                borderLeft: n.is_read ? 'none' : '3px solid #0D9488',
+                display: 'block',
+                whiteSpace: 'normal',
+              }}
+            >
+              <Typography variant="body2" fontWeight={n.is_read ? 500 : 700} sx={{ lineHeight: 1.2 }}>
+                {n.title}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, lineHeight: 1.2 }}>
+                {n.message}
+              </Typography>
+              <Typography variant="caption" sx={{ fontSize: '0.65rem', color: '#94A3B8', mt: 0.5, display: 'block' }}>
+                {new Date(n.created_on).toLocaleString()}
+              </Typography>
+            </MenuItem>
+          ))
+        )}
+        <Divider sx={{ my: 0.5 }} />
+        <Box sx={{ p: 0.5 }}>
+          <Button
+            fullWidth
+            size="small"
+            variant="text"
+            onClick={() => {
+              setNotifAnchor(null);
+              navigate(`/teacher/${currentTeacherId}/notifications`);
+            }}
+            sx={{ textTransform: 'none', fontWeight: 600, fontSize: '0.8rem' }}
+          >
+            View All Notifications
+          </Button>
+        </Box>
       </Menu>
 
       {/* Profile Popover */}

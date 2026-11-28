@@ -6,6 +6,7 @@
 
 import axiosInstance from './axios';
 import { sessionService } from '../utils/sessionService';
+import { store } from '../redux/store';
 
 export interface WebNotification {
   notification_id: number;
@@ -30,11 +31,64 @@ export interface GetNotificationsResponse {
 }
 
 const getOrgId = (): number => {
-  return Number(sessionService.getOrgId() || 1001);
+  try {
+    const state = store.getState();
+    const reduxOrgId = state.auth.user?.orgId;
+    if (reduxOrgId) {
+      const parsed = Number(reduxOrgId);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+
+    const storedOrgId =
+      sessionStorage.getItem('org_id') ||
+      localStorage.getItem('org_id') ||
+      sessionService.getOrgId();
+    if (storedOrgId) {
+      const parsed = Number(storedOrgId);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+  } catch {}
+  return 1001;
 };
 
 const getUserId = (): number => {
-  return Number(sessionService.getTeacherId() || 1);
+  try {
+    // 1. Check current URL path for /teacher/:teacherId or /admin/:teacherId
+    if (typeof window !== 'undefined' && window.location?.pathname) {
+      const match = window.location.pathname.match(/\/(?:teacher|admin)\/(\d+)/);
+      if (match && match[1]) {
+        const parsed = Number(match[1]);
+        if (!isNaN(parsed) && parsed > 0) return parsed;
+      }
+    }
+
+    // 2. Check Redux auth state
+    const state = store.getState();
+    const reduxUser = state.auth.user;
+    if (reduxUser?.id) {
+      const parsed = Number(reduxUser.id);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+
+    // 3. Check sessionStorage and localStorage
+    const storedTeacherId =
+      sessionStorage.getItem('teacher_id') ||
+      localStorage.getItem('teacher_id') ||
+      sessionStorage.getItem('user_id') ||
+      localStorage.getItem('user_id');
+    if (storedTeacherId) {
+      const parsed = Number(storedTeacherId);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+
+    // 4. Check sessionService
+    const svcTeacherId = sessionService.getTeacherId();
+    if (svcTeacherId) {
+      const parsed = Number(svcTeacherId);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+  } catch {}
+  return 1;
 };
 
 export const notificationApi = {

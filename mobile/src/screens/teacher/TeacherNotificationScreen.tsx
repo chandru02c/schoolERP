@@ -34,6 +34,7 @@ export const TeacherNotificationScreen: React.FC<{ navigation: any }> = ({ navig
 
   const loadNotifications = useCallback(async () => {
     try {
+      notificationService.registerDeviceTokenWithBackend().catch(() => {});
       const data = await notificationService.getNotifications();
       setNotifications(data);
     } catch (err) {

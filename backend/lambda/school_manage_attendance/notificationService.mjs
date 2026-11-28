@@ -246,10 +246,13 @@ export async function sendPushNotification(
             body: message,
             data: pushData,
             priority: 'high',
-            channelId: 'default'
+            channelId: 'default',
+            _displayInForeground: true
         }));
 
+        console.log(`[sendPushNotification] Dispatching ${expoMessages.length} push messages to Expo for org ${org_id}, user ${user_id}`);
         const expoResponse = await sendJsonPost('https://exp.host/--/api/v2/push/send', expoMessages);
+        console.log(`[sendPushNotification] Expo push response:`, JSON.stringify(expoResponse));
         if (expoResponse?.data?.data && Array.isArray(expoResponse.data.data)) {
             expoResponse.data.data.forEach((ticket, idx) => {
                 if (ticket.status === 'error' && (ticket.details?.error === 'DeviceNotRegistered' || ticket.message?.includes('not registered'))) {
@@ -259,22 +262,25 @@ export async function sendPushNotification(
         }
     }
 
-    // 2. Handle native FCM tokens
-    // We send to FCM / Expo backend endpoints with sound, title, and body payload
+    // 2. Handle native FCM / other tokens
     if (fcmTokens.length > 0) {
         const fcmMessages = fcmTokens.map((token) => ({
-            to: token,
+            to: token.includes('[') ? token : `ExponentPushToken[${token}]`,
             title,
             body: message,
             data: pushData,
             sound: 'default',
-            priority: 'high'
+            priority: 'high',
+            channelId: 'default',
+            _displayInForeground: true
         }));
 
+        console.log(`[sendPushNotification] Dispatching ${fcmMessages.length} FCM push messages for org ${org_id}, user ${user_id}`);
         const fcmResponse = await sendJsonPost('https://exp.host/--/api/v2/push/send', fcmMessages);
+        console.log(`[sendPushNotification] FCM push response:`, JSON.stringify(fcmResponse));
         if (fcmResponse?.data?.data && Array.isArray(fcmResponse.data.data)) {
             fcmResponse.data.data.forEach((ticket, idx) => {
-                if (ticket.status === 'error' && (ticket.details?.error === 'DeviceNotRegistered' || ticket.message?.includes('not registered'))) {
+                if (ticket.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
                     invalidTokens.push(fcmTokens[idx]);
                 }
             });
