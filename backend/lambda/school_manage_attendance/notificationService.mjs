@@ -246,10 +246,13 @@ export async function sendPushNotification(
             body: message,
             data: pushData,
             priority: 'high',
-            channelId: 'default'
+            channelId: 'default',
+            _displayInForeground: true
         }));
 
+        console.log(`[sendPushNotification] Dispatching ${expoMessages.length} push messages to Expo for org ${org_id}, user ${user_id}`);
         const expoResponse = await sendJsonPost('https://exp.host/--/api/v2/push/send', expoMessages);
+        console.log(`[sendPushNotification] Expo push response:`, JSON.stringify(expoResponse));
         if (expoResponse?.data?.data && Array.isArray(expoResponse.data.data)) {
             expoResponse.data.data.forEach((ticket, idx) => {
                 if (ticket.status === 'error' && (ticket.details?.error === 'DeviceNotRegistered' || ticket.message?.includes('not registered'))) {
@@ -259,22 +262,25 @@ export async function sendPushNotification(
         }
     }
 
-    // 2. Handle native FCM tokens
-    // We send to FCM / Expo backend endpoints with sound, title, and body payload
+    // 2. Handle native FCM / other tokens
     if (fcmTokens.length > 0) {
         const fcmMessages = fcmTokens.map((token) => ({
-            to: token,
+            to: token.includes('[') ? token : `ExponentPushToken[${token}]`,
             title,
             body: message,
             data: pushData,
             sound: 'default',
-            priority: 'high'
+            priority: 'high',
+            channelId: 'default',
+            _displayInForeground: true
         }));
 
+        console.log(`[sendPushNotification] Dispatching ${fcmMessages.length} FCM push messages for org ${org_id}, user ${user_id}`);
         const fcmResponse = await sendJsonPost('https://exp.host/--/api/v2/push/send', fcmMessages);
+        console.log(`[sendPushNotification] FCM push response:`, JSON.stringify(fcmResponse));
         if (fcmResponse?.data?.data && Array.isArray(fcmResponse.data.data)) {
             fcmResponse.data.data.forEach((ticket, idx) => {
-                if (ticket.status === 'error' && (ticket.details?.error === 'DeviceNotRegistered' || ticket.message?.includes('not registered'))) {
+                if (ticket.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
                     invalidTokens.push(fcmTokens[idx]);
                 }
             });
@@ -338,11 +344,11 @@ export async function notifyStudentAbsent(
         };
 
         // 2. Identify ALL linked parents for this student within the organization
-        // Checks both school.mobile_user_credentials (mapped_student_ids) and school.parent_student_mapping
+        // Checks mobile_user_credentials (mapped_student_ids), parent_student_mapping, and admission contacts
         const parentRows = await dbQueryRaw(
             `SELECT DISTINCT parent_user_id, parent_name
              FROM (
-                 -- 1. From mobile_user_credentials where mapped_student_ids contains student_id
+                 -- 1. From mobile_user_credentials where mapped_student_ids contains student_id (numeric, string, or object)
                  SELECT id AS parent_user_id, COALESCE(parent_name, 'Parent') AS parent_name
                  FROM school.mobile_user_credentials
                  WHERE org_id = $1::BIGINT
@@ -351,6 +357,11 @@ export async function notifyStudentAbsent(
                    AND (
                        mapped_student_ids @> jsonb_build_array($2::BIGINT)
                        OR mapped_student_ids @> jsonb_build_array($2::TEXT)
+                       OR mapped_student_ids @> jsonb_build_array($2::INT)
+                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $2::BIGINT))
+                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $2::BIGINT))
+                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $2::TEXT))
+                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $2::TEXT))
                    )
 
                  UNION
@@ -360,7 +371,7 @@ export async function notifyStudentAbsent(
                  FROM school.parent_student_mapping psm
                  WHERE psm.org_id = $1::BIGINT
                    AND psm.student_id = $2::BIGINT
-                   AND psm.status = 'Active'
+                   AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
 
                  UNION
 
@@ -371,8 +382,27 @@ export async function notifyStudentAbsent(
                  JOIN school.mobile_user_credentials muc ON (muc.email = mpa.email OR muc.phone_number = mpa.phone) AND muc.org_id = psm.org_id
                  WHERE psm.org_id = $1::BIGINT
                    AND psm.student_id = $2::BIGINT
-                   AND psm.status = 'Active'
+                   AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
                    AND muc.status = 'ACTIVE'
+
+                 UNION
+
+                 -- 4. Match student's admission contact phone/email to mobile_user_credentials
+                 SELECT muc.id AS parent_user_id, COALESCE(muc.parent_name, 'Parent') AS parent_name
+                 FROM school.student_master sm
+                 JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+                 JOIN school.mobile_user_credentials muc ON muc.org_id = sm.org_id AND muc.user_type = 'PARENT' AND muc.status = 'ACTIVE'
+                   AND (
+                       (muc.phone_number IS NOT NULL AND muc.phone_number <> '' AND (
+                           muc.phone_number = adm.father_mobile OR muc.phone_number = adm.mother_mobile OR muc.phone_number = adm.guardian_mobile OR muc.phone_number = adm.primary_contact_number
+                       ))
+                       OR
+                       (muc.email IS NOT NULL AND muc.email <> '' AND (
+                           LOWER(muc.email) = LOWER(adm.father_email) OR LOWER(muc.email) = LOWER(adm.mother_email) OR LOWER(muc.email) = LOWER(adm.guardian_email)
+                       ))
+                   )
+                 WHERE sm.student_id = $2::BIGINT
+                   AND sm.org_id = $1::BIGINT
              ) combined;`,
             [Number(org_id), Number(student_id)]
         );
@@ -391,6 +421,9 @@ export async function notifyStudentAbsent(
 
         for (const p of parentRows) {
             const parentUserId = Number(p.parent_user_id);
+            if (!parentUserId || isNaN(parentUserId) || parentUserId <= 0) continue;
+
+            console.log(`[notifyStudentAbsent] Storing notification and sending push to parent ${parentUserId} for absent student ${student_id} in org ${org_id}`);
 
             // Store notification in table first
             await storeNotification(
@@ -407,9 +440,11 @@ export async function notifyStudentAbsent(
                         student_id: Number(student_id),
                         student_name: student.student_name,
                         class_name: student.class_name,
+                        section_name: student.section_name,
                         attendance_date: dateStr,
                         session,
-                        screen: 'ParentAttendance'
+                        screen: 'ParentAttendance',
+                        type: 'attendance'
                     }
                 },
                 dbExecute
@@ -427,7 +462,8 @@ export async function notifyStudentAbsent(
                     reference_id: String(student_id),
                     data: {
                         student_id: String(student_id),
-                        screen: 'ParentAttendance'
+                        screen: 'ParentAttendance',
+                        notification_type: 'STUDENT_ABSENT'
                     }
                 },
                 dbExecute,

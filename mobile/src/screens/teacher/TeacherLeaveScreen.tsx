@@ -32,6 +32,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../theme';
 import { useAuth } from '../../context/AuthContext';
 import teacherService from '../../services/teacherService';
+import { OrganizationHeader } from '../../components/OrganizationHeader';
+import { useBackToHome } from '../../hooks/useBackToHome';
 
 const LEAVE_TYPES = [
   'Casual Leave',
@@ -65,6 +67,7 @@ interface LeaveBalance {
 }
 
 export const TeacherLeaveScreen = ({ navigation }: any) => {
+  const goHome = useBackToHome(navigation, 'Teacher');
   const { user } = useAuth();
   const teacherId = (user as any)?.teacher_id || user?.id || 1;
 
@@ -335,30 +338,31 @@ export const TeacherLeaveScreen = ({ navigation }: any) => {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          style={styles.backBtn}
-          accessibilityLabel="Back"
-        >
-          <Ionicons name="chevron-back" size={24} color={colors.white} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Leave Management</Text>
-        <View style={styles.headerRight}>
-          <TouchableOpacity onPress={onRefresh} style={styles.iconBtn}>
-            <Ionicons name="refresh-outline" size={20} color={colors.white} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.applyHeaderBtn}
-            onPress={() => setApplyModalVisible(true)}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="add" size={18} color={colors.primary} />
-            <Text style={styles.applyHeaderBtnText}>Apply</Text>
+    <View style={styles.container}>
+      <OrganizationHeader
+        title="Leave Management"
+        showBack
+        onBack={goHome}
+        onNotificationPress={() => navigation.navigate('TeacherNotifications')}
+        onProfilePress={() => navigation.navigate('TeacherProfile')}
+      />
+
+      {/* Sub-Header Actions matching Events / Holidays layout */}
+      <View style={styles.subHeaderBar}>
+        <View style={styles.subHeaderLeft}>
+          <Text style={styles.subHeaderTitle}>Leave Overview</Text>
+          <TouchableOpacity onPress={onRefresh} style={styles.refreshIconBtn} activeOpacity={0.7}>
+            <Ionicons name="refresh" size={17} color={colors.primary} />
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={styles.applyHeaderBtn}
+          onPress={() => setApplyModalVisible(true)}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="add-circle" size={18} color={colors.white} style={{ marginRight: 4 }} />
+          <Text style={styles.applyHeaderBtnText}>Apply Leave</Text>
+        </TouchableOpacity>
       </View>
 
       {/* Quotas & Balances Cards */}
@@ -544,57 +548,57 @@ export const TeacherLeaveScreen = ({ navigation }: any) => {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  safeArea: {
+  container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: '#F8FAFC',
   },
-  header: {
+  subHeaderBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.primary,
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    paddingVertical: 12,
+    backgroundColor: colors.card,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
   },
-  backBtn: {
-    padding: 4,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.white,
-  },
-  headerRight: {
+  subHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
-  iconBtn: {
-    padding: 6,
+  subHeaderTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.dark,
+  },
+  refreshIconBtn: {
+    padding: 5,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
   },
   applyHeaderBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.white,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
+    elevation: 2,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
   },
   applyHeaderBtnText: {
     fontSize: 13,
     fontWeight: '700',
-    color: colors.primary,
-    marginLeft: 2,
+    color: colors.white,
   },
   quotaRow: {
     flexDirection: 'row',

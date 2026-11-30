@@ -67,6 +67,7 @@ export const NotificationCenterScreen: React.FC = () => {
   const loadInitialNotifications = useCallback(async () => {
     setIsRefreshing(true);
     try {
+      notificationService.registerDeviceTokenWithBackend().catch(() => {});
       const res = await notificationService.getNotifications({ limit: 50 });
       dispatch(
         setNotifications({

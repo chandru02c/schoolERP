@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Provider } from 'react-redux';
+import { store } from './src/store';
 import { AuthProvider } from './src/context/AuthContext';
 import { AcademicProvider } from './src/context/AcademicContext';
 import { NotificationProvider } from './src/context/NotificationContext';
@@ -11,24 +13,27 @@ import { notificationService } from './src/services/notificationService';
 
 export default function App() {
   useEffect(() => {
-    // Register push notification token on launch
+    // Initialize push notifications channel, permissions and listeners on launch
     notificationService.registerForPushNotifications();
+    notificationService.initNotificationListeners();
   }, []);
 
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
-      <AuthProvider>
-        <AcademicProvider>
-          <NotificationProvider>
-            <UserProvider>
-              <AttendanceProvider>
-                <RootNavigator />
-              </AttendanceProvider>
-            </UserProvider>
-          </NotificationProvider>
-        </AcademicProvider>
-      </AuthProvider>
-    </SafeAreaProvider>
+    <Provider store={store}>
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        <AuthProvider>
+          <AcademicProvider>
+            <NotificationProvider>
+              <UserProvider>
+                <AttendanceProvider>
+                  <RootNavigator />
+                </AttendanceProvider>
+              </UserProvider>
+            </NotificationProvider>
+          </AcademicProvider>
+        </AuthProvider>
+      </SafeAreaProvider>
+    </Provider>
   );
 }

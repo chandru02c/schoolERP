@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { storage } from '../services/storage';
 import { NotificationItem, STORAGE_KEYS } from '../constants';
+import { notificationService } from '../services/notificationService';
 
 interface NotificationContextType {
   notifications: NotificationItem[];
@@ -70,10 +71,29 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
   // Load notifications and persisted read states
   const fetchNotifications = useCallback(async () => {
     try {
+      setRefreshing(true);
+      // Attempt to load from real backend API
+      const remoteList = await notificationService.getNotifications();
+      if (remoteList && Array.isArray(remoteList) && remoteList.length > 0) {
+        const mapped: NotificationItem[] = remoteList.map((item: any) => ({
+          id: String(item.id),
+          title: item.title,
+          message: item.message,
+          link: item.link || (item.type === 'attendance' ? 'Attendance' : 'Events'),
+          time: item.time || (item.date ? item.date.substring(0, 10) : 'Today'),
+          read: Boolean(item.read || item.is_read),
+          type: item.type || 'general',
+        }));
+        setNotifications(mapped);
+        await storage.setItem(STORAGE_KEYS.NOTIFICATIONS, mapped);
+        return;
+      }
+
+      // Fallback to locally stored notifications if offline or empty
       const stored = await storage.getItem<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS);
       const readMap = (await storage.getItem<Record<string, boolean>>(STORAGE_KEYS.NOTIFICATIONS_READ_STATUS)) || {};
 
-      let combined: NotificationItem[] = stored && stored.length > 0 ? stored : INITIAL_NOTIFICATIONS;
+      let combined: NotificationItem[] = stored && stored.length > 0 ? stored : [];
 
       // Apply persisted read statuses and deduplicate by id
       const seen = new Set<string>();
@@ -90,10 +110,13 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
       }
 
       setNotifications(deduped);
-      await storage.setItem(STORAGE_KEYS.NOTIFICATIONS, deduped);
+      if (deduped.length > 0) {
+        await storage.setItem(STORAGE_KEYS.NOTIFICATIONS, deduped);
+      }
     } catch (err) {
       console.warn('[NotificationContext] fetch error:', err);
-      setNotifications(INITIAL_NOTIFICATIONS);
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
@@ -108,6 +131,8 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
       return updated;
     });
 
+    notificationService.markAsRead(id).catch(() => {});
+
     const readMap = (await storage.getItem<Record<string, boolean>>(STORAGE_KEYS.NOTIFICATIONS_READ_STATUS)) || {};
     readMap[id] = true;
     await storage.setItem(STORAGE_KEYS.NOTIFICATIONS_READ_STATUS, readMap);
@@ -119,6 +144,8 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
       storage.setItem(STORAGE_KEYS.NOTIFICATIONS, updated);
       return updated;
     });
+
+    notificationService.markAllAsRead().catch(() => {});
 
     const readMap: Record<string, boolean> = {};
     notifications.forEach((n) => {

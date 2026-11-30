@@ -8,7 +8,6 @@
     "userInterfaceStyle": "light",
     "newArchEnabled": false,
     "splash": {
-      "image": "./assets/icons/logo.jpg",
       "backgroundColor": "#163B88",
       "resizeMode": "contain"
     },

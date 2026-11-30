@@ -11,6 +11,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   Box,
   Card,
@@ -57,6 +58,7 @@ import {
 import toast from 'react-hot-toast';
 import { notificationApi, WebNotification } from '../../api/notificationApi';
 import { sessionService } from '../../utils/sessionService';
+import { useAuth } from '../../hooks/useAuth';
 
 const CATEGORY_COLORS: Record<string, { bg: string; text: string; label: string }> = {
   STUDENT_ABSENT: { bg: '#FEE2E2', text: '#991B1B', label: 'Student Absent' },
@@ -97,6 +99,20 @@ export const NotificationListPage: React.FC = () => {
   });
   const [sending, setSending] = useState<boolean>(false);
 
+  const { teacherId: routeTeacherId } = useParams<{ teacherId?: string }>();
+  const { user } = useAuth();
+
+  const currentUserId = useMemo(() => {
+    return Number(
+      routeTeacherId ||
+      sessionStorage.getItem('teacher_id') ||
+      localStorage.getItem('teacher_id') ||
+      user?.id ||
+      sessionService.getTeacherId() ||
+      1
+    );
+  }, [routeTeacherId, user?.id]);
+
   const userRole = String(sessionService.getUserType() || 'ADMIN').toUpperCase();
   const isAdmin = userRole === 'ADMIN' || userRole === 'SCHOOL_ADMIN';
   const orgName = sessionService.getOrgName() || 'School ERP';
@@ -107,7 +123,10 @@ export const NotificationListPage: React.FC = () => {
   const loadNotifications = useCallback(async () => {
     try {
       setRefreshing(true);
-      const res = await notificationApi.getNotifications({ limit: 100 });
+      const res = await notificationApi.getNotifications({
+        limit: 100,
+        user_id: currentUserId,
+      });
       setNotifications(res.notifications || []);
       setUnreadCount(res.unread_count || 0);
     } catch (err: any) {
@@ -117,7 +136,7 @@ export const NotificationListPage: React.FC = () => {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     loadNotifications();
@@ -128,7 +147,7 @@ export const NotificationListPage: React.FC = () => {
    */
   const handleMarkAsRead = async (notif: WebNotification) => {
     try {
-      await notificationApi.markAsRead(notif.notification_id);
+      await notificationApi.markAsRead(notif.notification_id, currentUserId);
       setNotifications((prev) =>
         prev.map((n) => (n.notification_id === notif.notification_id ? { ...n, is_read: true } : n))
       );
@@ -144,7 +163,7 @@ export const NotificationListPage: React.FC = () => {
    */
   const handleMarkAllAsRead = async () => {
     try {
-      await notificationApi.markAllAsRead();
+      await notificationApi.markAllAsRead(currentUserId);
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
       setUnreadCount(0);
       toast.success('All notifications marked as read.');
