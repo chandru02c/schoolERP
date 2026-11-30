@@ -293,6 +293,9 @@ export const notificationService = {
     } else if (rawType.includes('MARK') || rawType.includes('EXAM') || rawType.includes('RESULT')) {
       uiCategory = 'ACADEMIC';
       uiType = 'result';
+    } else if (rawType.includes('ASSIGN') || rawType.includes('HOMEWORK')) {
+      uiCategory = 'ACADEMIC';
+      uiType = 'assignment';
     } else if (rawType.includes('LEAVE')) {
       uiCategory = 'LEAVE';
       uiType = 'leave';
@@ -313,6 +316,14 @@ export const notificationService = {
 
     const isRead = Boolean(item.is_read !== undefined ? item.is_read : item.read);
 
+    let link = item.link || item.metadata?.screen || item.metadata?.link;
+    if (!link) {
+      if (uiType === 'attendance') link = 'ParentAttendance';
+      else if (uiType === 'result') link = 'ParentResults';
+      else if (uiType === 'assignment') link = 'ParentAssignments';
+      else if (uiType === 'event') link = 'ParentEvents';
+    }
+
     return {
       id: String(item.notification_id || item.id || `notif-${Math.random()}`),
       notification_id: item.notification_id || item.id,
@@ -328,6 +339,7 @@ export const notificationService = {
       reference_id: item.reference_id,
       created_on: createdOn,
       metadata: item.metadata || {},
+      link: link || undefined,
     };
   },
 
