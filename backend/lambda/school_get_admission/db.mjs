@@ -45,7 +45,7 @@ export async function getPool() {
             max: 5,
             idleTimeoutMillis: 30000,
             connectionTimeoutMillis: 5000,
-            ssl: false
+            ssl: true
         });
         pool.on('error', (err) => console.error('[DB POOL ERROR]', err));
     }
