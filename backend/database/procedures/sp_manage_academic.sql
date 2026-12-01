@@ -1145,18 +1145,30 @@ BEGIN
         INTO v_max_marks, v_exam_teacher_id, v_exam_set_id, v_exam_subject_name, v_set_class_teacher_id
         FROM school.academic_exam ex
         JOIN school.academic_set s ON s.academic_set_id = ex.academic_set_id AND s.org_id = ex.org_id
-        WHERE ex.exam_id = v_exam_id AND ex.org_id = p_org_id;
+        WHERE ex.exam_id = v_exam_id AND ex.org_id = p_org_id AND ex.is_deleted = FALSE;
+
+        IF NOT FOUND THEN
+            p_response := jsonb_build_object(
+                'success', FALSE,
+                'error_code', 'ERR_EXAM_NOT_FOUND',
+                'message', 'Exam not found for this organization.',
+                'timestamp', CURRENT_TIMESTAMP
+            );
+            RETURN;
+        END IF;
 
         -- Teacher subject assignment validation
         IF v_req_teacher_id IS NOT NULL AND v_req_teacher_id > 0 THEN
             IF COALESCE(v_exam_teacher_id, 0) <> v_req_teacher_id
                AND COALESCE(v_set_class_teacher_id, 0) <> v_req_teacher_id
                AND NOT EXISTS (
-                   SELECT 1 FROM school.academic_subject_teacher ast
-                   WHERE ast.org_id = p_org_id 
-                     AND ast.academic_set_id = v_exam_set_id 
-                     AND ast.teacher_id = v_req_teacher_id 
-                     AND (ast.subject_name ILIKE v_exam_subject_name OR ast.is_deleted = FALSE)
+                   SELECT 1 FROM school.subject_teacher_assignment sta
+                   WHERE sta.org_id = p_org_id
+                     AND sta.academic_set_id = v_exam_set_id
+                     AND sta.teacher_id = v_req_teacher_id
+                     AND LOWER(TRIM(sta.subject_name)) = LOWER(TRIM(v_exam_subject_name))
+                     AND sta.is_deleted = FALSE
+                     AND COALESCE(UPPER(sta.status), 'ACTIVE') = 'ACTIVE'
                ) THEN
                 p_response := jsonb_build_object(
                     'success', FALSE,

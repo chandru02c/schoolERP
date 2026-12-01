@@ -5,11 +5,12 @@
  */
 
 import React, { useEffect, useState, useMemo } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   Box, Typography, Button, Chip, Dialog, DialogTitle,
   DialogContent, DialogActions, TextField, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, Paper, Avatar, IconButton,
-  Tooltip, Collapse, MenuItem, Select, FormControl, InputLabel, Alert,
+  Tooltip, Collapse, MenuItem, Select, FormControl, InputLabel, Alert, Checkbox,
 } from '@mui/material';
 import {
   Edit as EditIcon,
@@ -28,14 +29,24 @@ import { academicApi } from '../../api/academicApi';
 import { AcademicYear } from '../../types/academic';
 import { ExamScheduleItem, ExamSubjectItem, StudentExamMark } from '../types';
 import { useAuth } from '../../hooks/useAuth';
+import { sessionService } from '../../utils/sessionService';
 
 export const TeacherExamsPage: React.FC = () => {
   const { user } = useAuth();
-  const currentTeacherId = Number(
-    sessionStorage.getItem('teacher_id') ||
-    user?.id ||
-    2
-  );
+  const { teacherId: routeTeacherId } = useParams<{ teacherId: string }>();
+  const currentTeacherId = useMemo(() => {
+    const candidates = [
+      routeTeacherId,
+      sessionService.getTeacherId(),
+      (user as any)?.teacher_id,
+      user?.id,
+    ];
+    for (const c of candidates) {
+      const parsed = Number(c);
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+    return 2;
+  }, [routeTeacherId, user]);
 
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
   const [selectedYearId, setSelectedYearId] = useState<number | ''>('');
@@ -134,15 +145,15 @@ export const TeacherExamsPage: React.FC = () => {
             {
               exam_id: ex.id,
               subject_name: ex.subject,
-              teacher_id: undefined,
-              teacher_name: undefined,
+              teacher_id: ex.teacher_id,
+              teacher_name: ex.teacher_name,
               max_marks: ex.max_marks,
               passing_marks: ex.pass_marks,
               exam_date: ex.date,
               evaluated_count: ex.evaluated_count || 0,
               total_students_count: ex.total_students_count || 0,
-              status: ex.is_published ? 'PUBLISHED' : 'SCHEDULED',
-              is_assigned_to_teacher: true,
+              status: ex.status || (ex.is_published ? 'PUBLISHED' : 'SCHEDULED'),
+              is_assigned_to_teacher: ex.is_assigned_to_teacher ?? true,
             },
           ];
 
@@ -171,6 +182,17 @@ export const TeacherExamsPage: React.FC = () => {
     return true; // default permit if unassigned/not specified
   };
 
+  const calculateGrade = (score: number, max: number): string => {
+    const pct = max > 0 ? (score / max) * 100 : 0;
+    if (pct >= 90) return 'A+';
+    if (pct >= 80) return 'A';
+    if (pct >= 70) return 'B+';
+    if (pct >= 60) return 'B';
+    if (pct >= 50) return 'C';
+    if (pct >= 35) return 'D';
+    return 'F';
+  };
+
   const handleOpenMarks = async (exam: any, sub: ExamSubjectItem) => {
     // Subject access validation
     if (!canTeacherEnterMarks(sub)) {
@@ -179,9 +201,13 @@ export const TeacherExamsPage: React.FC = () => {
     }
     setActiveExam(exam);
     setActiveSubject(sub);
-    const m = await teacherApiService.getExamMarks(sub.exam_id);
-    setMarks(m);
-    setMarksOpen(true);
+    try {
+      const m = await teacherApiService.getExamMarks(sub.exam_id);
+      setMarks(m);
+      setMarksOpen(true);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to load student marks.');
+    }
   };
 
   const handleMarkChange = (studentId: number, val: number) => {
@@ -189,19 +215,34 @@ export const TeacherExamsPage: React.FC = () => {
     setMarks((prev) =>
       prev.map((item) => {
         if (item.student_id === studentId) {
-          const marks_obtained = Math.min(max, Math.max(0, val));
-          const pct = (marks_obtained / max) * 100;
-          let grade = 'D';
-          if (pct >= 90) grade = 'A+';
-          else if (pct >= 80) grade = 'A';
-          else if (pct >= 70) grade = 'B+';
-          else if (pct >= 60) grade = 'B';
-          else if (pct >= 50) grade = 'C';
+          const safeVal = Number.isNaN(val) ? 0 : val;
+          const marks_obtained = Math.min(max, Math.max(0, safeVal));
+          const grade = calculateGrade(marks_obtained, max);
 
-          return { ...item, marks_obtained, grade, max_marks: max };
+          return { ...item, marks_obtained, is_absent: false, grade, max_marks: max };
         }
         return item;
       })
+    );
+  };
+
+  const handleAbsentToggle = (studentId: number, isAbsent: boolean) => {
+    const max = activeSubject?.max_marks || 100;
+    setMarks((prev) =>
+      prev.map((item) => {
+        if (item.student_id === studentId) {
+          const nextMarks = isAbsent ? 0 : item.marks_obtained;
+          const nextGrade = isAbsent ? 'AB' : calculateGrade(nextMarks, max);
+          return { ...item, is_absent: isAbsent, marks_obtained: nextMarks, grade: nextGrade, max_marks: max };
+        }
+        return item;
+      })
+    );
+  };
+
+  const handleRemarksChange = (studentId: number, remarks: string) => {
+    setMarks((prev) =>
+      prev.map((item) => (item.student_id === studentId ? { ...item, remarks } : item))
     );
   };
 
@@ -492,6 +533,7 @@ export const TeacherExamsPage: React.FC = () => {
                 <TableRow>
                   <TableCell sx={{ fontWeight: 800 }}>Student</TableCell>
                   <TableCell sx={{ fontWeight: 800 }}>Roll No</TableCell>
+                  <TableCell sx={{ fontWeight: 800, textAlign: 'center' }}>Absent</TableCell>
                   <TableCell sx={{ fontWeight: 800, width: 150 }}>Marks Obtained (/{activeSubject?.max_marks || 100})</TableCell>
                   <TableCell sx={{ fontWeight: 800 }}>Grade</TableCell>
                   <TableCell sx={{ fontWeight: 800 }}>Remarks</TableCell>
@@ -500,7 +542,7 @@ export const TeacherExamsPage: React.FC = () => {
               <TableBody>
                 {marks.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} sx={{ textAlign: 'center', py: 4 }}>
+                    <TableCell colSpan={6} sx={{ textAlign: 'center', py: 4 }}>
                       <Typography variant="body2" color="text.secondary">
                         No students enrolled in this class set.
                       </Typography>
@@ -523,11 +565,20 @@ export const TeacherExamsPage: React.FC = () => {
                         </Box>
                       </TableCell>
                       <TableCell>#{row.roll_no}</TableCell>
+                      <TableCell align="center">
+                        <Checkbox
+                          size="small"
+                          checked={!!row.is_absent}
+                          onChange={(e) => handleAbsentToggle(row.student_id, e.target.checked)}
+                          color="error"
+                        />
+                      </TableCell>
                       <TableCell>
                         <TextField
                           size="small"
                           type="number"
-                          value={row.marks_obtained}
+                          disabled={!!row.is_absent}
+                          value={row.is_absent ? 0 : row.marks_obtained}
                           onChange={(e) => handleMarkChange(row.student_id, Number(e.target.value))}
                           inputProps={{ min: 0, max: activeSubject?.max_marks || 100 }}
                           sx={{ width: 100 }}
@@ -535,19 +586,31 @@ export const TeacherExamsPage: React.FC = () => {
                       </TableCell>
                       <TableCell>
                         <Chip
-                          label={row.grade}
+                          label={row.is_absent ? 'AB' : row.grade}
                           size="small"
                           sx={{
                             fontWeight: 800,
-                            bgcolor: row.grade.startsWith('A') ? '#E8F5E9' : '#E0F2FE',
-                            color: row.grade.startsWith('A') ? '#2E7D32' : '#0369A1',
+                            bgcolor: row.is_absent
+                              ? '#FEE2E2'
+                              : row.grade.startsWith('A')
+                              ? '#E8F5E9'
+                              : '#E0F2FE',
+                            color: row.is_absent
+                              ? '#B91C1C'
+                              : row.grade.startsWith('A')
+                              ? '#2E7D32'
+                              : '#0369A1',
                           }}
                         />
                       </TableCell>
                       <TableCell>
-                        <Typography variant="caption" color="text.secondary">
-                          {row.remarks || '—'}
-                        </Typography>
+                        <TextField
+                          size="small"
+                          placeholder="Optional remarks..."
+                          value={row.remarks || ''}
+                          onChange={(e) => handleRemarksChange(row.student_id, e.target.value)}
+                          sx={{ minWidth: 160 }}
+                        />
                       </TableCell>
                     </TableRow>
                   ))

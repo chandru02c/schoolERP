@@ -144,6 +144,10 @@ export interface ExamScheduleItem {
   max_marks: number;
   pass_marks: number;
   room_no: string;
+  status?: string;
+  teacher_id?: number;
+  teacher_name?: string;
+  is_assigned_to_teacher?: boolean;
   is_published: boolean;
   subjects?: ExamSubjectItem[];
   evaluated_count?: number;
@@ -151,11 +155,15 @@ export interface ExamScheduleItem {
 }
 
 export interface StudentExamMark {
+  mark_id?: number;
   student_id: number;
   student_name: string;
   roll_no: string;
+  student_code?: string;
   marks_obtained: number;
   max_marks: number;
+  is_absent?: boolean;
+  has_marks?: boolean;
   grade: string;
   remarks?: string;
 }

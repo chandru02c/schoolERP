@@ -26,7 +26,6 @@ import {
   MenuBook as MenuBookIcon,
   Schedule as ScheduleIcon,
   CalendarMonth as CalendarIcon,
-  Campaign as CampaignIcon,
   ContactMail as ContactMailIcon,
   Event as EventIcon,
   BarChart as BarChartIcon,
@@ -97,7 +96,6 @@ const getTeacherNavSections = (teacherId: string | number): NavSection[] => [
     title: 'Communication',
     items: [
       { label: 'Notifications', path: `/teacher/${teacherId}/notifications`, icon: <NotificationsIcon /> },
-      { label: 'Announcements', path: `/teacher/${teacherId}/announcements`, icon: <CampaignIcon /> },
       // { label: 'Parent Communication', path: `/teacher/${teacherId}/parents`, icon: <ContactMailIcon /> },
     ],
   },
@@ -105,12 +103,6 @@ const getTeacherNavSections = (teacherId: string | number): NavSection[] => [
     title: 'School',
     items: [
       { label: 'Events', path: `/teacher/${teacherId}/events`, icon: <EventIcon /> },
-    ],
-  },
-  {
-    title: 'Reports',
-    items: [
-      { label: 'Reports', path: `/teacher/${teacherId}/reports`, icon: <BarChartIcon /> },
     ],
   },
   {

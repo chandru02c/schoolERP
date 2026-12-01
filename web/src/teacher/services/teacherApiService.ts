@@ -32,6 +32,25 @@ const getOrgId = (): string => {
   return String(sessionService.getOrgId() || state.auth.user?.orgId || DEFAULT_ORG_ID);
 };
 
+const resolvePositiveTeacherId = (teacherId?: string | number): number | undefined => {
+  const state = store.getState();
+  const candidates = [
+    teacherId,
+    sessionService.getTeacherId(),
+    (state.auth.user as any)?.teacher_id,
+    state.auth.user?.id,
+  ];
+  for (const candidate of candidates) {
+    if (candidate !== undefined && candidate !== null && candidate !== '') {
+      const parsed = Number(candidate);
+      if (!Number.isNaN(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+};
+
 export const mapBackendTeacherToProfile = (raw: any): TeacherProfile => {
   const firstName = raw.first_name || (raw.full_name ? String(raw.full_name).split(' ')[0] : '') || 'Teacher';
   const lastName = raw.last_name || (raw.full_name ? String(raw.full_name).split(' ').slice(1).join(' ') : '') || '';
@@ -643,28 +662,23 @@ export const teacherApiService = {
 
   // ── Exams & Marks ──
   getExams: async (teacherId?: string | number, academicYearId?: number): Promise<ExamScheduleItem[]> => {
+    const orgId = getOrgId();
+    const resolvedTeacherId = resolvePositiveTeacherId(teacherId);
     try {
-      const orgId = getOrgId();
-      const resolvedTeacherId = Number(
-        teacherId ||
-        sessionStorage.getItem('teacher_id') ||
-        store.getState().auth.user?.id ||
-        2
-      );
       const res = await apiClient.get<any>('/academic', {
         params: {
           action: 'GET_EXAMS',
           org_id: orgId,
-          teacher_id: resolvedTeacherId,
+          ...(resolvedTeacherId && { teacher_id: resolvedTeacherId }),
           ...(academicYearId && { academic_year_id: academicYearId }),
         },
         headers: { org_id: String(orgId) },
       });
-      if (res.data?.success && Array.isArray(res.data.data) && res.data.data.length > 0) {
+      if (res.data?.success && Array.isArray(res.data.data)) {
         return res.data.data.map((ex: any) => ({
           id: ex.exam_id,
           exam_name: ex.exam_name,
-          class_name: ex.class_name || ex.set_name || 'Class 10',
+          class_name: ex.class_name || ex.set_name || '',
           section: ex.section,
           set_name: ex.set_name,
           academic_set_id: ex.academic_set_id,
@@ -676,90 +690,105 @@ export const teacherApiService = {
           max_marks: Number(ex.max_marks) || 100,
           pass_marks: Number(ex.passing_marks) || 35,
           room_no: 'Room 204',
+          status: ex.status,
+          teacher_id: ex.teacher_id,
+          teacher_name: ex.teacher_name,
+          is_assigned_to_teacher: ex.is_assigned_to_teacher,
           is_published: ex.status === 'EVALUATED' || ex.status === 'COMPLETED' || ex.status === 'PUBLISHED',
           subjects: Array.isArray(ex.subjects) ? ex.subjects : [],
           evaluated_count: ex.evaluated_count,
           total_students_count: ex.total_students_count,
         }));
       }
+      return [];
     } catch (e) {
-      console.warn('Could not fetch exams from backend, falling back', e);
+      console.warn('Could not fetch exams from backend', e);
+      return [];
     }
-    return [...initialExams];
   },
 
   getExamMarks: async (examId: number): Promise<StudentExamMark[]> => {
-    try {
-      const res = await apiClient.get<any>('/academic', {
-        params: { action: 'GET_EXAM_MARKS', exam_id: examId },
-      });
-      if (res.data?.success && Array.isArray(res.data.data) && res.data.data.length > 0) {
-        return res.data.data.map((st: any) => ({
-          student_id: st.student_id,
-          student_name: st.student_name,
-          roll_no: st.roll_number || String(st.student_id),
-          marks_obtained: st.scored_marks || 0,
-          max_marks: res.data.exam?.max_marks || 100,
-          grade: st.grade || 'A',
-          remarks: st.remarks || '',
-        }));
-      }
-    } catch (e) {
-      console.warn('Could not fetch marks from backend, falling back', e);
+    const orgId = getOrgId();
+    const res = await apiClient.get<any>('/academic', {
+      params: {
+        action: 'GET_EXAM_MARKS',
+        exam_id: examId,
+        org_id: orgId,
+      },
+      headers: { org_id: String(orgId) },
+    });
+    if (res.data?.success === false) {
+      throw new Error(res.data?.message || 'Failed to load exam marks');
     }
-    return [
-      { student_id: 101, student_name: 'Aarav Sharma', roll_no: '101', marks_obtained: 46, max_marks: 50, grade: 'A+', remarks: 'Outstanding performance' },
-      { student_id: 102, student_name: 'Diya Patel', roll_no: '102', marks_obtained: 49, max_marks: 50, grade: 'A+', remarks: 'Top score in class' },
-      { student_id: 103, student_name: 'Rohan Verma', roll_no: '103', marks_obtained: 34, max_marks: 50, grade: 'B', remarks: 'Good effort, improve geometry' },
-      { student_id: 104, student_name: 'Ananya Iyer', roll_no: '104', marks_obtained: 48, max_marks: 50, grade: 'A+', remarks: 'Very thorough and neat' },
-      { student_id: 105, student_name: 'Kabir Singh', roll_no: '105', marks_obtained: 38, max_marks: 50, grade: 'B+', remarks: 'Needs more problem practice' },
-    ];
+    const rows = Array.isArray(res.data?.data) ? res.data.data : [];
+    const examMaxMarks = Number(res.data?.exam?.max_marks) || 100;
+    return rows.map((st: any) => {
+      const isAbsent = Boolean(st.is_absent);
+      return {
+        mark_id: st.mark_id,
+        student_id: Number(st.student_id),
+        student_name: st.student_name || `Student #${st.student_id}`,
+        roll_no: st.roll_number || String(st.student_id),
+        student_code: st.student_code,
+        marks_obtained: isAbsent ? 0 : Number(st.scored_marks ?? 0),
+        max_marks: examMaxMarks,
+        is_absent: isAbsent,
+        has_marks: Boolean(st.has_marks),
+        grade: isAbsent ? 'AB' : (st.grade || 'A'),
+        remarks: st.remarks || '',
+      };
+    });
   },
 
   saveExamMarks: async (examId: number, marks: StudentExamMark[], teacherId?: string | number): Promise<boolean> => {
-    try {
-      const orgId = getOrgId();
-      const resolvedTeacherId = Number(
-        teacherId ||
-        sessionStorage.getItem('teacher_id') ||
-        store.getState().auth.user?.id ||
-        2
-      );
-      const payload = marks.map((m) => ({
-        student_id: m.student_id,
-        scored_marks: m.marks_obtained,
-        grade: m.grade,
-        remarks: m.remarks,
-        is_absent: m.grade === 'AB' || m.marks_obtained === null || m.marks_obtained === undefined,
-      }));
-      const res = await apiClient.post<any>('/academic', {
+    const orgId = getOrgId();
+    const resolvedTeacherId = resolvePositiveTeacherId(teacherId);
+    const payload = marks.map((m) => {
+      const isAbsent = Boolean(m.is_absent || m.grade === 'AB' || m.marks_obtained === null || m.marks_obtained === undefined);
+      return {
+        student_id: Number(m.student_id),
+        scored_marks: isAbsent ? 0 : Number(m.marks_obtained ?? 0),
+        is_absent: isAbsent,
+        grade: isAbsent ? 'AB' : (m.grade || ''),
+        remarks: m.remarks || '',
+      };
+    });
+    const res = await apiClient.post<any>(
+      '/academic',
+      {
         action: 'SAVE_STUDENT_MARKS',
-        org_id: orgId,
-        exam_id: examId,
-        teacher_id: resolvedTeacherId,
+        org_id: Number(orgId),
+        exam_id: Number(examId),
+        ...(resolvedTeacherId && { teacher_id: resolvedTeacherId }),
         marks: payload,
-      });
-      if (res.data?.success === false) {
-        throw new Error(res.data?.message || 'Failed to save marks');
+      },
+      {
+        headers: { org_id: String(orgId) },
       }
-      return true;
-    } catch (e: any) {
-      console.warn('Failed to save exam marks to backend', e);
-      throw e;
+    );
+    if (res.data?.success === false) {
+      throw new Error(res.data?.message || 'Failed to save marks');
     }
+    return true;
   },
 
   publishExamResults: async (examId: number): Promise<boolean> => {
-    try {
-      const res = await apiClient.post<any>('/academic', {
+    const orgId = getOrgId();
+    const res = await apiClient.post<any>(
+      '/academic',
+      {
         action: 'PUBLISH_EXAM_MARKS',
-        exam_id: examId,
-      });
-      return res.data?.success ?? true;
-    } catch (e) {
-      console.warn('Failed to publish exam marks to backend', e);
-      return false;
+        org_id: Number(orgId),
+        exam_id: Number(examId),
+      },
+      {
+        headers: { org_id: String(orgId) },
+      }
+    );
+    if (res.data?.success === false) {
+      throw new Error(res.data?.message || 'Failed to publish exam marks');
     }
+    return true;
   },
 
   // ── Study Materials ──
