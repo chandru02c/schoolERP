@@ -1,0 +1,29 @@
+pg_dump `
+-h "ep-rapid-queen-aon47s6m.c-2.ap-southeast-1.aws.neon.tech" `
+-p 5432 `
+-U "neondb_owner" `
+-d "school_erp_db" `
+-n "school" `
+--no-owner `
+--no-privileges `
+-f "schema_migration.sql"
+
+
+.\pg_dump.exe -h "ep-rapid-queen-aon47s6m.c-2.ap-southeast-1.aws.neon.tech" -p 5432 -U "neondb_owner" -d "school_erp_db" --no-owner --no-privileges -f "D:\my_folder\School_manage\nysdos_migration.sql"
+
+.\psql.exe -h "ep-rapid-queen-aon47s6m.c-2.ap-southeast-1.aws.neon.tech" -p 5432 -U "neondb_owner" -d "school_prod_db" -f "D:\my_folder\School_manage\nysdos_migration.sql"
+
+
+
+psql `
+-h "ep-rapid-queen-aon47s6m.c-2.ap-southeast-1.aws.neon.tech" `
+-p 5432 `
+-U "neondb_owner" `
+-d "school_prod_db" `
+-f "nysdos_migration.sql"
+
+$env:PGPASSWORD="npg_TXj2CFDlwM9n"
+
+
+$env:PGPASSWORD = "npg_TXj2CFDlwM9n"
+$env:PGSSLMODE = "require"
