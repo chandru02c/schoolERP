@@ -5,7 +5,7 @@
  * Description: Unified AWS Lambda handler for all Academic Management write actions.
  */
 
-import { dbExecute, dbQueryRaw, getPool } from './db.mjs';
+import { dbExecute, dbQueryRaw, dbTransaction } from './db.mjs';
 import { validateOrg, extractOrgId } from './orgValidator.mjs';
 import { notifyMarksEntry } from './notificationService.mjs';
 
@@ -64,13 +64,8 @@ async function saveStudentMarksUsingSubjectAssignment(orgId, body, userId) {
     }
 
     const reqTeacherId = Number(body.teacher_id || body.user_id || 0);
-    const pool = await getPool();
-    const client = await pool.connect();
 
-    try {
-        await client.query('BEGIN');
-        await client.query("SELECT set_config('app.current_org_id', $1::text, true)", [String(orgId)]);
-
+    return dbTransaction(orgId, async (client) => {
         const examRes = await client.query(
             `SELECT ex.max_marks, ex.teacher_id, ex.academic_set_id, ex.subject_name, s.class_teacher_id
              FROM school.academic_exam ex
@@ -81,7 +76,6 @@ async function saveStudentMarksUsingSubjectAssignment(orgId, body, userId) {
         );
 
         if (!examRes.rows || examRes.rows.length === 0) {
-            await client.query('ROLLBACK');
             return { success: false, error_code: 'ERR_EXAM_NOT_FOUND', message: 'Exam not found for this organization.' };
         }
 
@@ -104,7 +98,6 @@ async function saveStudentMarksUsingSubjectAssignment(orgId, body, userId) {
                 );
 
                 if (!assignRes.rows || assignRes.rows.length === 0) {
-                    await client.query('ROLLBACK');
                     return {
                         success: false,
                         error_code: 'ERR_UNAUTHORIZED',
@@ -154,18 +147,12 @@ async function saveStudentMarksUsingSubjectAssignment(orgId, body, userId) {
             [examId, orgId, userId]
         );
 
-        await client.query('COMMIT');
         return {
             success: true,
             message: `Marks saved for ${savedCount} student(s).`,
             data: { exam_id: examId, saved_count: savedCount }
         };
-    } catch (err) {
-        await client.query('ROLLBACK');
-        throw err;
-    } finally {
-        client.release();
-    }
+    });
 }
 
 export const handler = async (event) => {

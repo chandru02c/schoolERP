@@ -372,12 +372,10 @@ export const teacherApiService = {
   getClasses: async (teacherId?: string | number): Promise<TeacherClass[]> => {
     try {
       const orgId = getOrgId();
-      const resolvedTeacherId = Number(
-        teacherId ||
-        sessionStorage.getItem('teacher_id') ||
-        store.getState().auth.user?.id ||
-        2
-      );
+      const resolvedTeacherId = resolvePositiveTeacherId(teacherId);
+      if (!resolvedTeacherId) {
+        return [];
+      }
       const res = await apiClient.get<any>('/academic', {
         params: {
           action: 'GET_TEACHER_ASSIGNMENTS',
@@ -399,9 +397,9 @@ export const teacherApiService = {
             section: s.section,
             subject: 'Class Teacher',
             room_no: s.room_number || 'Room 101',
-            total_students: s.enrolled_count || 40,
-            boys_count: Math.floor((s.enrolled_count || 40) / 2),
-            girls_count: Math.ceil((s.enrolled_count || 40) / 2),
+            total_students: s.enrolled_count ?? 0,
+            boys_count: Math.floor((s.enrolled_count ?? 0) / 2),
+            girls_count: Math.ceil((s.enrolled_count ?? 0) / 2),
             is_class_teacher: true,
             periods_per_week: 6,
             academic_year: 'Active Session',
@@ -417,9 +415,9 @@ export const teacherApiService = {
               section: s.section,
               subject: s.subject_name,
               room_no: s.room_number || 'Room 101',
-              total_students: s.enrolled_count || 40,
-              boys_count: Math.floor((s.enrolled_count || 40) / 2),
-              girls_count: Math.ceil((s.enrolled_count || 40) / 2),
+              total_students: s.enrolled_count ?? 0,
+              boys_count: Math.floor((s.enrolled_count ?? 0) / 2),
+              girls_count: Math.ceil((s.enrolled_count ?? 0) / 2),
               is_class_teacher: false,
               periods_per_week: s.periods_per_week || 5,
               academic_year: 'Active Session',
@@ -427,14 +425,13 @@ export const teacherApiService = {
           }
         });
 
-        if (combined.length > 0) {
-          return combined;
-        }
+        return combined;
       }
+      return [];
     } catch (e) {
-      console.warn('Could not fetch teacher classes from backend, falling back to mock dataset', e);
+      console.warn('Could not fetch teacher classes from backend', e);
+      return [];
     }
-    return [...initialClasses];
   },
 
   getClassDetails: async (classId: number): Promise<TeacherClass | undefined> => {

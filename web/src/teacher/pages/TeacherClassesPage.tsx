@@ -7,8 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Box, Grid, Typography, Card, CardContent, Chip, Button, TextField,
-  InputAdornment, Dialog, DialogTitle, DialogContent, DialogActions,
-  Divider, LinearProgress, Avatar,
+  InputAdornment, Divider, Avatar, CircularProgress,
 } from '@mui/material';
 import {
   Search as SearchIcon,
@@ -17,8 +16,6 @@ import {
   MeetingRoom as RoomIcon,
   Schedule as ScheduleIcon,
   CheckCircle as CheckCircleIcon,
-  Assignment as AssignmentIcon,
-  Visibility as ViewIcon,
 } from '@mui/icons-material';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -26,26 +23,39 @@ import { motion } from 'framer-motion';
 import AppCard from '../../components/common/AppCard';
 import { teacherApiService } from '../services/teacherApiService';
 import { TeacherClass } from '../types';
+import { sessionService } from '../../utils/sessionService';
 
 export const TeacherClassesPage: React.FC = () => {
   const navigate = useNavigate();
   const { teacherId } = useParams<{ teacherId: string }>();
   const [classes, setClasses] = useState<TeacherClass[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [selectedClass, setSelectedClass] = useState<TeacherClass | null>(null);
 
-  const tId = teacherId || sessionStorage.getItem('teacher_id') || '2';
+  const tId = teacherId || sessionService.getTeacherId() || '2';
 
   useEffect(() => {
-    teacherApiService.getClasses().then(setClasses);
-  }, []);
+    let active = true;
+    setLoading(true);
+    teacherApiService
+      .getClasses(tId)
+      .then((data) => {
+        if (active) setClasses(data);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tId]);
 
   const filteredClasses = classes.filter(
     (c) =>
-      c.class_name.toLowerCase().includes(search.toLowerCase()) ||
-      c.subject.toLowerCase().includes(search.toLowerCase()) ||
-      c.section.toLowerCase().includes(search.toLowerCase()) ||
-      c.room_no.toLowerCase().includes(search.toLowerCase())
+      (c.class_name || '').toLowerCase().includes(search.toLowerCase()) ||
+      (c.subject || '').toLowerCase().includes(search.toLowerCase()) ||
+      (c.section || '').toLowerCase().includes(search.toLowerCase()) ||
+      (c.room_no || '').toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -78,9 +88,45 @@ export const TeacherClassesPage: React.FC = () => {
         />
       </Box>
 
-      {/* ── Class Cards Grid ── */}
-      <Grid container spacing={3}>
-        {filteredClasses.map((cls, idx) => (
+      {/* ── Class Cards Grid / Empty State ── */}
+      {loading ? (
+        <AppCard>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', py: 8, gap: 2 }}>
+            <CircularProgress size={36} sx={{ color: '#0D9488' }} />
+            <Typography variant="body2" color="text.secondary" fontWeight={600}>
+              Loading assigned classes...
+            </Typography>
+          </Box>
+        </AppCard>
+      ) : filteredClasses.length === 0 ? (
+        <AppCard>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', py: 8, px: 3, textAlign: 'center' }}>
+            <Avatar sx={{ width: 64, height: 64, bgcolor: '#F1F5F9', color: '#64748B', mb: 2 }}>
+              <ClassIcon sx={{ fontSize: 32 }} />
+            </Avatar>
+            <Typography variant="h6" fontWeight={800} color="#0F172A" gutterBottom>
+              {classes.length === 0 ? 'No classes assigned yet' : 'No matching classes found'}
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 420 }}>
+              {classes.length === 0
+                ? 'You do not have any class or subject allocations for the active academic session yet.'
+                : 'No assigned classes match your search criteria. Try adjusting or clearing your search.'}
+            </Typography>
+            {classes.length > 0 && search && (
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => setSearch('')}
+                sx={{ mt: 2, borderRadius: 2, textTransform: 'none', fontWeight: 700 }}
+              >
+                Clear Search
+              </Button>
+            )}
+          </Box>
+        </AppCard>
+      ) : (
+        <Grid container spacing={3}>
+          {filteredClasses.map((cls, idx) => (
           <Grid item xs={12} sm={6} lg={4} key={cls.id}>
             <motion.div
               initial={{ opacity: 0, y: 15 }}
@@ -203,8 +249,9 @@ export const TeacherClassesPage: React.FC = () => {
               </Card>
             </motion.div>
           </Grid>
-        ))}
-      </Grid>
+          ))}
+        </Grid>
+      )}
     </Box>
   );
 };

@@ -4,6 +4,7 @@ import pkg from 'pg';
 const { Pool } = pkg;
 const SSM_PARAM_NAME = 'School-data';
 let pool = null;
+let poolPromise = null;
 
 async function getCredentials() {
     if (process.env.DB_HOST) {
@@ -22,22 +23,31 @@ async function getCredentials() {
 }
 
 export async function getPool() {
-    if (!pool) {
-        const creds = await getCredentials();
-        pool = new Pool({
+    if (pool) return pool;
+    if (!poolPromise) {
+        poolPromise = (async () => {
+            const creds = await getCredentials();
+            const createdPool = new Pool({
             host: creds.host,
             port: creds.port || 5432,
             database: creds.database,
             user: creds.username,
             password: creds.password,
-            max: 5,
-            idleTimeoutMillis: 30000,
+            max: Number(process.env.DB_POOL_MAX) || 2,
+            idleTimeoutMillis: Number(process.env.DB_IDLE_TIMEOUT) || 10000,
             connectionTimeoutMillis: 5000,
+            allowExitOnIdle: true,
             ssl: { rejectUnauthorized: false }
         });
-        pool.on('error', (err) => console.error('[DB POOL ERROR]', err));
+            createdPool.on('error', (err) => console.error('[DB POOL ERROR]', err));
+            pool = createdPool;
+            return pool;
+        })().catch((err) => {
+            poolPromise = null;
+            throw err;
+        });
     }
-    return pool;
+    return poolPromise;
 }
 
 export async function dbExecute(queryText, values) {

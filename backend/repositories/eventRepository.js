@@ -17,7 +17,7 @@ class EventRepository {
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
-            await client.query('SET LOCAL app.current_org_id = $1', [String(orgId)]);
+            // await client.query('SET LOCAL app.current_org_id = $1', [String(orgId)]);
 
             const queryText = `CALL school.sp_create_event($1, $2::jsonb, $3, NULL);`;
             const values = [orgId, JSON.stringify(data), userId || 0];
