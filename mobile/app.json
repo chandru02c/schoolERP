@@ -13,7 +13,10 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.schoolerp.mobile"
+      "bundleIdentifier": "com.schoolerp.mobile",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.fluvyntech.schoolerp",
@@ -21,7 +24,10 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/logo.jpg",
         "backgroundColor": "#163B88"
-      }
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/icons/favicon.png"
