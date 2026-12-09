@@ -171,3 +171,20 @@ Backed by `school.notification_master`, `school.device_tokens`, and stored proce
 | `POST` | `/notifications/read` | `school_manage_notification` | `school.sp_manage_notification('MARK_READ')` | Mark a single notification as read. |
 | `POST` | `/notifications/read-all` | `school_manage_notification` | `school.sp_manage_notification('MARK_ALL_READ')` | Mark all notifications as read for current user in tenant. |
 | `POST` | `/notifications/send` | `school_manage_notification` | `school.sp_manage_notification('SEND_NOTIFICATION')` | Internal / Admin dispatch: stores notification in database first, then triggers FCM push notification. |
+
+---------------------------------------------------------------------------------------------------------------------------
+
+## Fees Management Module API (school_manage_fees)
+
+Unified multi-tenant Fees Management module backed by `school.fee_structure`, `school.student_fee_payment`, `school.fee_payment_audit`, `school.fee_reminder_schedule`, `school.fn_get_fees`, and `school.sp_manage_fees`.
+
+| Method | Endpoint | Lambda Function | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/fees` | `school_manage_fees` | Unified query endpoint (`action=GET_STUDENT_FEES`, `GET_FEE_STRUCTURES`, `GET_STUDENT_FEE_HISTORY`, `GET_PARENT_STUDENT_FEES`, `GET_FEE_REMINDERS`) |
+| `GET` | `/fees/structures` | `school_manage_fees` | List class-wise & academic year-wise fee structures |
+| `GET` | `/fees/students` | `school_manage_fees` | List active students with fee balances, totals, and filters |
+| `GET` | `/fees/students/{studentId}` | `school_manage_fees` | Retrieve single student fee summary, payment history, receipts, and audit trail |
+| `GET` | `/fees/parent` | `school_manage_fees` | Retrieve linked students' fee summary and complete payment history for Parent Mobile App |
+| `GET` | `/fees/reminders` | `school_manage_fees` | List configured fee due-date & reminder notification schedules |
+| `POST` | `/fees` | `school_manage_fees` | Execute fee mutations (`SAVE_FEE_STRUCTURE`, `COLLECT_FEE`, `SAVE_FEE_REMINDER`, `SEND_FEE_REMINDER`, `TRIGGER_FEE_REMINDER`) |
+| `DELETE` | `/fees` | `school_manage_fees` | Soft-delete a fee structure (`fee_structure_id`) |

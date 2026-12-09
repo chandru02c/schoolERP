@@ -124,7 +124,7 @@ BEGIN
     v_student_first_name := TRIM(p_data->>'student_first_name');
     v_dob                := (p_data->>'dob')::DATE;
     v_gender             := TRIM(p_data->>'gender');
-    v_admission_class    := TRIM(COALESCE(p_data->>'admission_class', p_data->>'applying_for_class_id'));
+    v_admission_class    := TRIM(COALESCE(p_data->>'admission_class', p_data->>'applying_for_class_id', p_data->>'class_id'));
     v_father_name        := TRIM(COALESCE(p_data->>'father_name', p_data->>'parent_name'));
     v_father_mobile      := TRIM(COALESCE(p_data->>'father_mobile', p_data->>'parent_mobile'));
     v_aadhaar_no         := TRIM(p_data->>'aadhaar_no');

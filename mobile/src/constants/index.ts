@@ -6,7 +6,7 @@ export const APP_CONFIG = {
   version: '1.0.0',
   defaultOrgId: 1001,
   defaultOrgName: 'Global International School',
-  apiBaseUrl: process.env.EXPO_PUBLIC_API_URL || 'https://msikuvwxfh.execute-api.ap-south-1.amazonaws.com/prod',
+  apiBaseUrl: process.env.EXPO_PUBLIC_API_URL || 'https://pye63qbknk.execute-api.ap-south-1.amazonaws.com/prod',
 };
 
 export const STORAGE_KEYS = {

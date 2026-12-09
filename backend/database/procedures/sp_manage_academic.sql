@@ -666,6 +666,23 @@ BEGIN
             updated_by = p_user_id
         RETURNING enrollment_id INTO v_enrollment_id;
 
+        -- Sync student_master class/section/year if enrolling into the active academic year
+        UPDATE school.student_master sm
+        SET
+            class_id = aset.class_id::VARCHAR,
+            section_id = aset.section,
+            academic_year = ay.year_name,
+            roll_no = COALESCE(NULLIF(TRIM(v_roll_number), ''), sm.roll_no),
+            updated_at = CURRENT_TIMESTAMP,
+            updated_by = p_user_id
+        FROM school.academic_set aset
+        JOIN school.academic_year ay ON ay.academic_year_id = aset.academic_year_id AND ay.org_id = aset.org_id
+        WHERE sm.student_id = v_student_id
+          AND sm.org_id = p_org_id
+          AND aset.academic_set_id = v_set_id
+          AND aset.org_id = p_org_id
+          AND (ay.is_active = TRUE OR UPPER(ay.status) = 'ACTIVE');
+
         p_response := jsonb_build_object(
             'success', TRUE,
             'message', 'Student enrolled successfully.',
@@ -702,6 +719,22 @@ BEGIN
                     is_deleted = FALSE,
                     updated_at = CURRENT_TIMESTAMP,
                     updated_by = p_user_id;
+
+                UPDATE school.student_master sm
+                SET
+                    class_id = aset.class_id::VARCHAR,
+                    section_id = aset.section,
+                    academic_year = ay.year_name,
+                    roll_no = COALESCE(NULLIF(TRIM(v_roll_number), ''), sm.roll_no),
+                    updated_at = CURRENT_TIMESTAMP,
+                    updated_by = p_user_id
+                FROM school.academic_set aset
+                JOIN school.academic_year ay ON ay.academic_year_id = aset.academic_year_id AND ay.org_id = aset.org_id
+                WHERE sm.student_id = v_student_id
+                  AND sm.org_id = p_org_id
+                  AND aset.academic_set_id = v_set_id
+                  AND aset.org_id = p_org_id
+                  AND (ay.is_active = TRUE OR UPPER(ay.status) = 'ACTIVE');
 
                 v_promotion_count := v_promotion_count + 1;
             END IF;
@@ -802,6 +835,23 @@ BEGIN
                         is_deleted = FALSE,
                         updated_at = CURRENT_TIMESTAMP,
                         updated_by = p_user_id;
+
+                    -- Automatically update student_master to the new promoted class, section, and year
+                    -- so the new class fees structure applies immediately.
+                    UPDATE school.student_master sm
+                    SET
+                        class_id = aset.class_id::VARCHAR,
+                        section_id = aset.section,
+                        academic_year = ay.year_name,
+                        roll_no = COALESCE(NULLIF(TRIM(v_roll_number), ''), sm.roll_no),
+                        updated_at = CURRENT_TIMESTAMP,
+                        updated_by = p_user_id
+                    FROM school.academic_set aset
+                    JOIN school.academic_year ay ON ay.academic_year_id = v_target_year_id AND ay.org_id = p_org_id
+                    WHERE sm.student_id = v_student_id
+                      AND sm.org_id = p_org_id
+                      AND aset.academic_set_id = v_to_set_id
+                      AND aset.org_id = p_org_id;
 
                     v_promotion_count := v_promotion_count + 1;
 

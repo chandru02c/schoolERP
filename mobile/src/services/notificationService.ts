@@ -322,6 +322,7 @@ export const notificationService = {
       else if (uiType === 'result') link = 'ParentResults';
       else if (uiType === 'assignment') link = 'ParentAssignments';
       else if (uiType === 'event') link = 'ParentEvents';
+      else if (uiCategory === 'FEE') link = 'ParentFees';
     }
 
     return {
@@ -509,6 +510,10 @@ export const notificationService = {
 
     if (notifType.includes('EVENT') || notifType.includes('CALENDAR')) {
       return isTeacher ? 'TeacherCalendar' : 'ParentCalendar';
+    }
+
+    if (notifType.includes('FEE')) {
+      return isTeacher ? null : 'ParentFees';
     }
 
     return null;

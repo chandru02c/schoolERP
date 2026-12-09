@@ -3,7 +3,7 @@
  * Description: 8-Section Comprehensive Form for registering new student admissions.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Card,
@@ -41,9 +41,13 @@ import toast from 'react-hot-toast';
 
 import { AppDispatch, RootState } from '../../redux/store';
 import { createAdmission } from '../../redux/slices/admissionSlice';
+import { fetchClasses } from '../../redux/slices/classSlice';
+import classApi from '../../api/classApi';
+import { academicApi } from '../../api/academicApi';
 import { documentApi } from '../../api/documentApi';
 import { sessionService } from '../../utils/sessionService';
 import { DEFAULT_ORG_ID } from '../../constants';
+import { ClassMaster, ClassSection } from '../../types/class';
 import {
   ROUTES,
   ACADEMIC_YEARS,
@@ -75,7 +79,63 @@ const CreateAdmissionPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState(0);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [activeClasses, setActiveClasses] = useState<ClassMaster[]>([]);
+  const [classSectionsMap, setClassSectionsMap] = useState<Record<number, ClassSection[]>>({});
+  const [yearOptions, setYearOptions] = useState<string[]>([...ACADEMIC_YEARS]);
   const orgId = Number(sessionService.getOrgId() || DEFAULT_ORG_ID || 1001);
+
+  useEffect(() => {
+    let mounted = true;
+    classApi
+      .getClasses({ status: 'Active', limit: 100 })
+      .then((res) => {
+        if (!mounted || !res?.success || !Array.isArray(res.data)) return;
+        const active = res.data.filter(
+          (c) => !c.status || c.status.toLowerCase() === 'active' || c.is_active !== false
+        );
+        setActiveClasses(active);
+        const secMap: Record<number, ClassSection[]> = {};
+        active.forEach((c) => {
+          if (Array.isArray(c.sections)) {
+            secMap[c.class_id] = c.sections.filter(
+              (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+            );
+          }
+        });
+        setClassSectionsMap(secMap);
+        if (active.length > 0) {
+          const first = active[0];
+          const firstSecs = secMap[first.class_id] || [];
+          setFormData((prev) => ({
+            ...prev,
+            class_id: prev.class_id || first.class_id,
+            admission_class: prev.class_id ? prev.admission_class : first.class_name,
+            section_id: prev.section_id || firstSecs[0]?.class_section_id,
+            section: prev.class_id ? prev.section : (firstSecs[0]?.section_name || ''),
+          }));
+        }
+      })
+      .catch((err) => console.warn('[CreateAdmissionPage] Failed to load active classes:', err));
+
+    academicApi
+      .getYears()
+      .then((res) => {
+        if (!mounted || !res?.success || !Array.isArray(res.data) || res.data.length === 0) return;
+        const names = res.data.map((y) => y.year_name).filter(Boolean);
+        if (names.length > 0) {
+          setYearOptions(Array.from(new Set([...names, ...ACADEMIC_YEARS])));
+          const activeYr = res.data.find((y) => y.is_active || y.status === 'ACTIVE');
+          if (activeYr?.year_name) {
+            setFormData((prev) => ({ ...prev, academic_year: activeYr.year_name }));
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -127,8 +187,10 @@ const CreateAdmissionPage: React.FC = () => {
     academic_year: '2026-27',
     application_date: new Date().toISOString().split('T')[0],
     admission_type: 'NEW',
-    admission_class: 'Class 1',
-    section: 'A',
+    class_id: undefined,
+    section_id: undefined,
+    admission_class: '',
+    section: '',
     student_first_name: '',
     student_middle_name: '',
     student_last_name: '',
@@ -169,6 +231,37 @@ const CreateAdmissionPage: React.FC = () => {
     remarks: '',
     admission_status: 'SUBMITTED',
   });
+
+  const availableSections = useMemo(() => {
+    if (formData.class_id && classSectionsMap[formData.class_id]) {
+      return classSectionsMap[formData.class_id];
+    }
+    return [];
+  }, [formData.class_id, classSectionsMap]);
+
+  const handleClassSelect = async (selectedClassId: number) => {
+    const matched = activeClasses.find((c) => Number(c.class_id) === Number(selectedClassId));
+    let secs = classSectionsMap[selectedClassId] || matched?.sections || [];
+    if (secs.length === 0 && selectedClassId) {
+      try {
+        const res = await classApi.getSectionsByClass(selectedClassId);
+        if (res.success && Array.isArray(res.data)) {
+          secs = res.data.filter((s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false);
+          setClassSectionsMap((prev) => ({ ...prev, [selectedClassId]: secs }));
+        }
+      } catch {}
+    }
+    setFormData((prev) => ({
+      ...prev,
+      class_id: selectedClassId,
+      admission_class: matched?.class_name || prev.admission_class || '',
+      section_id: secs[0]?.class_section_id,
+      section: secs[0]?.section_name || '',
+    }));
+    if (formErrors.admission_class) {
+      setFormErrors((prev) => ({ ...prev, admission_class: '' }));
+    }
+  };
 
   const handleChange = (field: keyof AdmissionApplication, value: any) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -293,7 +386,7 @@ const CreateAdmissionPage: React.FC = () => {
                 value={formData.academic_year}
                 onChange={(e) => handleChange('academic_year', e.target.value)}
               >
-                {ACADEMIC_YEARS.map((y) => (
+                {yearOptions.map((y) => (
                   <MenuItem key={y} value={y}>
                     {y}
                   </MenuItem>
@@ -319,16 +412,28 @@ const CreateAdmissionPage: React.FC = () => {
                 fullWidth
                 required
                 label="Admission Class"
-                value={formData.admission_class}
-                onChange={(e) => handleChange('admission_class', e.target.value)}
+                value={activeClasses.length > 0 ? (formData.class_id || '') : (formData.admission_class || '')}
+                onChange={(e) => {
+                  if (activeClasses.length > 0) {
+                    handleClassSelect(Number(e.target.value));
+                  } else {
+                    handleChange('admission_class', e.target.value);
+                  }
+                }}
                 error={!!formErrors.admission_class}
                 helperText={formErrors.admission_class}
               >
-                {ADMISSION_CLASSES.map((c) => (
-                  <MenuItem key={c} value={c}>
-                    {c}
-                  </MenuItem>
-                ))}
+                {activeClasses.length > 0
+                  ? activeClasses.map((c) => (
+                      <MenuItem key={c.class_id} value={c.class_id}>
+                        {c.class_name}
+                      </MenuItem>
+                    ))
+                  : ADMISSION_CLASSES.map((c) => (
+                      <MenuItem key={c} value={c}>
+                        {c}
+                      </MenuItem>
+                    ))}
               </TextField>
             </Grid>
             <Grid item xs={12} sm={6} md={3}>
@@ -336,14 +441,36 @@ const CreateAdmissionPage: React.FC = () => {
                 select
                 fullWidth
                 label="Section (Optional)"
-                value={formData.section}
-                onChange={(e) => handleChange('section', e.target.value)}
+                value={formData.section || ''}
+                onChange={(e) => {
+                  const secName = e.target.value;
+                  const matchedSec = availableSections.find((s) => s.section_name === secName);
+                  setFormData((prev) => ({
+                    ...prev,
+                    section: secName,
+                    section_id: matchedSec?.class_section_id,
+                  }));
+                }}
               >
-                {SECTIONS.map((s) => (
-                  <MenuItem key={s} value={s}>
-                    Section {s}
-                  </MenuItem>
-                ))}
+                {activeClasses.length > 0 ? (
+                  availableSections.length === 0 ? (
+                    <MenuItem value="" disabled>
+                      No sections configured
+                    </MenuItem>
+                  ) : (
+                    availableSections.map((s) => (
+                      <MenuItem key={s.class_section_id} value={s.section_name}>
+                        Section {s.section_name}
+                      </MenuItem>
+                    ))
+                  )
+                ) : (
+                  SECTIONS.map((s) => (
+                    <MenuItem key={s} value={s}>
+                      Section {s}
+                    </MenuItem>
+                  ))
+                )}
               </TextField>
             </Grid>
             <Grid item xs={12} sm={6} md={3}>

@@ -25,7 +25,10 @@ export interface StudentMaster {
   emis_no?: string;
   academic_year: string;
   class_id: string;
+  resolved_class_id?: number;
+  class_name?: string;
   section_id?: string;
+  section_name?: string;
   student_status: StudentStatus;
   admission_imported_at?: string;
   is_active?: boolean;

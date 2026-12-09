@@ -20,6 +20,10 @@ DECLARE
     v_new_status VARCHAR(50);
     v_remarks TEXT;
     v_doc JSONB;
+    v_class_id BIGINT;
+    v_section_id BIGINT;
+    v_admission_class VARCHAR(100);
+    v_section VARCHAR(50);
 BEGIN
     p_action := UPPER(TRIM(p_action));
 
@@ -43,11 +47,47 @@ BEGIN
         v_academic_year := COALESCE(TRIM(p_data->>'academic_year'), TO_CHAR(CURRENT_DATE, 'YYYY') || '-' || (TO_CHAR(CURRENT_DATE, 'YY')::INT + 1)::TEXT);
         v_new_status    := UPPER(COALESCE(TRIM(p_data->>'admission_status'), TRIM(p_data->>'status'), 'SUBMITTED'));
         v_remarks       := COALESCE(p_data->>'remarks', 'Initial application submission.');
+        v_class_id      := NULLIF(TRIM(COALESCE(p_data->>'class_id', p_data->>'applying_for_class_id', '')), '')::BIGINT;
+        v_section_id    := NULLIF(TRIM(COALESCE(p_data->>'section_id', '')), '')::BIGINT;
+        v_admission_class := NULLIF(TRIM(COALESCE(p_data->>'admission_class', '')), '');
+        v_section       := NULLIF(TRIM(COALESCE(p_data->>'section', '')), '');
+
+        -- Resolve class_name / class_id from school.class_master within org_id
+        IF v_class_id IS NOT NULL AND v_class_id > 0 THEN
+            SELECT COALESCE(v_admission_class, cm.class_name)
+            INTO v_admission_class
+            FROM school.class_master cm
+            WHERE cm.class_id = v_class_id AND cm.org_id = p_org_id AND cm.is_deleted = FALSE
+            LIMIT 1;
+        ELSIF v_admission_class IS NOT NULL THEN
+            SELECT cm.class_id
+            INTO v_class_id
+            FROM school.class_master cm
+            WHERE cm.org_id = p_org_id AND cm.is_deleted = FALSE
+              AND (LOWER(TRIM(cm.class_name)) = LOWER(v_admission_class) OR cm.class_id::TEXT = v_admission_class)
+            LIMIT 1;
+        END IF;
+
+        -- Resolve section_name / section_id from school.class_section within org_id
+        IF v_section_id IS NOT NULL AND v_section_id > 0 THEN
+            SELECT COALESCE(v_section, cs.section_name)
+            INTO v_section
+            FROM school.class_section cs
+            WHERE cs.class_section_id = v_section_id AND cs.org_id = p_org_id AND cs.is_deleted = FALSE
+            LIMIT 1;
+        ELSIF v_section IS NOT NULL AND v_class_id IS NOT NULL THEN
+            SELECT cs.class_section_id
+            INTO v_section_id
+            FROM school.class_section cs
+            WHERE cs.org_id = p_org_id AND cs.class_id = v_class_id AND cs.is_deleted = FALSE
+              AND LOWER(TRIM(cs.section_name)) = LOWER(v_section)
+            LIMIT 1;
+        END IF;
 
         -- Generate Sequential Organization-Wise Application Number
         v_application_no := school.fn_generate_application_no(p_org_id, v_academic_year);
 
-        -- Insert Application Record (All 53 Columns Mapped)
+        -- Insert Application Record (All Columns + class_id / section_id Mapped)
         INSERT INTO school.admission_application (
             org_id,
             application_no,
@@ -56,6 +96,8 @@ BEGIN
             admission_type,
             admission_class,
             section,
+            class_id,
+            section_id,
             student_first_name,
             student_middle_name,
             student_last_name,
@@ -107,8 +149,10 @@ BEGIN
             v_academic_year,
             COALESCE((p_data->>'application_date')::DATE, CURRENT_DATE),
             COALESCE(TRIM(p_data->>'admission_type'), 'NEW'),
-            TRIM(COALESCE(p_data->>'admission_class', p_data->>'applying_for_class_id')),
-            TRIM(p_data->>'section'),
+            COALESCE(v_admission_class, TRIM(COALESCE(p_data->>'admission_class', p_data->>'applying_for_class_id', 'Class 1'))),
+            v_section,
+            v_class_id,
+            v_section_id,
             TRIM(p_data->>'student_first_name'),
             TRIM(p_data->>'student_middle_name'),
             TRIM(p_data->>'student_last_name'),
@@ -274,13 +318,49 @@ BEGIN
 
         v_new_status := UPPER(COALESCE(TRIM(p_data->>'admission_status'), TRIM(p_data->>'status'), v_old_status));
         v_remarks    := COALESCE(p_data->>'remarks', 'Application updated.');
+        v_class_id   := NULLIF(TRIM(COALESCE(p_data->>'class_id', p_data->>'applying_for_class_id', '')), '')::BIGINT;
+        v_section_id := NULLIF(TRIM(COALESCE(p_data->>'section_id', '')), '')::BIGINT;
+        v_admission_class := NULLIF(TRIM(COALESCE(p_data->>'admission_class', '')), '');
+        v_section    := NULLIF(TRIM(COALESCE(p_data->>'section', '')), '');
+
+        IF v_class_id IS NOT NULL AND v_class_id > 0 THEN
+            SELECT COALESCE(v_admission_class, cm.class_name)
+            INTO v_admission_class
+            FROM school.class_master cm
+            WHERE cm.class_id = v_class_id AND cm.org_id = p_org_id AND cm.is_deleted = FALSE
+            LIMIT 1;
+        ELSIF v_admission_class IS NOT NULL THEN
+            SELECT cm.class_id
+            INTO v_class_id
+            FROM school.class_master cm
+            WHERE cm.org_id = p_org_id AND cm.is_deleted = FALSE
+              AND (LOWER(TRIM(cm.class_name)) = LOWER(v_admission_class) OR cm.class_id::TEXT = v_admission_class)
+            LIMIT 1;
+        END IF;
+
+        IF v_section_id IS NOT NULL AND v_section_id > 0 THEN
+            SELECT COALESCE(v_section, cs.section_name)
+            INTO v_section
+            FROM school.class_section cs
+            WHERE cs.class_section_id = v_section_id AND cs.org_id = p_org_id AND cs.is_deleted = FALSE
+            LIMIT 1;
+        ELSIF v_section IS NOT NULL AND v_class_id IS NOT NULL THEN
+            SELECT cs.class_section_id
+            INTO v_section_id
+            FROM school.class_section cs
+            WHERE cs.org_id = p_org_id AND cs.class_id = v_class_id AND cs.is_deleted = FALSE
+              AND LOWER(TRIM(cs.section_name)) = LOWER(v_section)
+            LIMIT 1;
+        END IF;
 
         UPDATE school.admission_application
         SET academic_year        = COALESCE(TRIM(p_data->>'academic_year'), academic_year),
             application_date     = COALESCE((p_data->>'application_date')::DATE, application_date),
             admission_type       = COALESCE(TRIM(p_data->>'admission_type'), admission_type),
-            admission_class      = COALESCE(TRIM(p_data->>'admission_class'), admission_class),
-            section              = COALESCE(TRIM(p_data->>'section'), section),
+            admission_class      = COALESCE(v_admission_class, admission_class),
+            section              = COALESCE(v_section, section),
+            class_id             = COALESCE(v_class_id, class_id),
+            section_id           = COALESCE(v_section_id, section_id),
             student_first_name   = COALESCE(TRIM(p_data->>'student_first_name'), student_first_name),
             student_middle_name  = COALESCE(TRIM(p_data->>'student_middle_name'), student_middle_name),
             student_last_name    = COALESCE(TRIM(p_data->>'student_last_name'), student_last_name),

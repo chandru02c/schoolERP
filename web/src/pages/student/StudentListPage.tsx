@@ -54,6 +54,8 @@ import {
   STUDENT_STATUS_COLORS,
 } from '../../constants';
 import { StudentFull } from '../../types/student';
+import classApi from '../../api/classApi';
+import { ClassMaster, ClassSection } from '../../types/class';
 import DataTable, { Column } from '../../components/common/DataTable';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ImportStudentDialog from './ImportStudentDialog';
@@ -69,6 +71,26 @@ const StudentListPage: React.FC = () => {
   const [selectedSection, setSelectedSection] = useState(filters.section_id || '');
   const [selectedYear, setSelectedYear] = useState(filters.academic_year || '');
   const [selectedStatus, setSelectedStatus] = useState(filters.student_status || '');
+  const [classOptions, setClassOptions] = useState<ClassMaster[]>([]);
+
+  useEffect(() => {
+    classApi
+      .getClasses({ limit: 100 })
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          setClassOptions(res.data);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const availableSections: ClassSection[] = React.useMemo(() => {
+    if (!selectedClass) return [];
+    const matched = classOptions.find(
+      (c) => String(c.class_id) === String(selectedClass) || c.class_name === selectedClass
+    );
+    return matched?.sections || [];
+  }, [selectedClass, classOptions]);
 
   // Delete Dialog state
   const [deleteTarget, setDeleteTarget] = useState<StudentFull | null>(null);
@@ -191,8 +213,8 @@ const StudentListPage: React.FC = () => {
       `"${s.student_full_name || `${s.student_first_name || ''} ${s.student_last_name || ''}`.trim()}"`,
       s.gender || '',
       s.dob ? s.dob.split('T')[0] : '',
-      `"${s.class_id || ''}"`,
-      s.section_id || '',
+      `"${s.class_name || s.class_id || ''}"`,
+      s.section_name || s.section_id || '',
       s.academic_year || '',
       `"${s.father_name || ''}"`,
       s.father_mobile || '',
@@ -270,7 +292,7 @@ const StudentListPage: React.FC = () => {
       render: (row: StudentFull) => (
         <Box>
           <Typography variant="body2" fontWeight={700}>
-            {row.class_id} {row.section_id ? `- ${row.section_id}` : ''}
+            {row.class_name || row.class_id} {(row.section_name || row.section_id) ? `- ${row.section_name || row.section_id}` : ''}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             {row.roll_no ? `Roll #${row.roll_no}` : 'No Roll Assigned'}
@@ -442,15 +464,24 @@ const StudentListPage: React.FC = () => {
               size="small"
               label="Class"
               value={selectedClass}
-              onChange={(e) => setSelectedClass(e.target.value)}
+              onChange={(e) => {
+                setSelectedClass(e.target.value);
+                setSelectedSection('');
+              }}
               sx={{ minWidth: 140 }}
             >
               <MenuItem value="">All Classes</MenuItem>
-              {ADMISSION_CLASSES.map((cls) => (
-                <MenuItem key={cls} value={cls}>
-                  {cls}
-                </MenuItem>
-              ))}
+              {classOptions.length > 0
+                ? classOptions.map((cls) => (
+                    <MenuItem key={cls.class_id} value={String(cls.class_id)}>
+                      {cls.class_name}
+                    </MenuItem>
+                  ))
+                : ADMISSION_CLASSES.map((cls) => (
+                    <MenuItem key={cls} value={cls}>
+                      {cls}
+                    </MenuItem>
+                  ))}
             </TextField>
 
             <TextField
@@ -462,11 +493,17 @@ const StudentListPage: React.FC = () => {
               sx={{ minWidth: 120 }}
             >
               <MenuItem value="">All Sections</MenuItem>
-              {STUDENT_SECTIONS.map((sec) => (
-                <MenuItem key={sec} value={sec}>
-                  Section {sec}
-                </MenuItem>
-              ))}
+              {classOptions.length > 0 && availableSections.length > 0
+                ? availableSections.map((sec) => (
+                    <MenuItem key={sec.class_section_id} value={sec.section_name}>
+                      Section {sec.section_name}
+                    </MenuItem>
+                  ))
+                : STUDENT_SECTIONS.map((sec) => (
+                    <MenuItem key={sec} value={sec}>
+                      Section {sec}
+                    </MenuItem>
+                  ))}
             </TextField>
 
             <TextField

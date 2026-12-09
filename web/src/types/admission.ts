@@ -45,6 +45,9 @@ export interface AdmissionApplication {
   academic_year: string;
   application_date: string;
   admission_type: 'NEW' | 'TRANSFER' | 'READMISSION';
+  class_id?: number;
+  section_id?: number;
+  class_name?: string;
   admission_class: string;
   section?: string;
   

@@ -58,7 +58,9 @@ import {
 import { fetchClasses } from '../../redux/slices/classSlice';
 import { fetchTeachers } from '../../redux/slices/teacherSlice';
 import { academicApi } from '../../api/academicApi';
+import classApi from '../../api/classApi';
 import { AcademicSet, SubjectTeacherAssignment } from '../../types/academic';
+import { ClassSection } from '../../types/class';
 
 export const AcademicSetsPage: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
@@ -75,11 +77,12 @@ export const AcademicSetsPage: React.FC = () => {
   const [detailsTab, setDetailsTab] = useState(0);
 
   const [selectedSet, setSelectedSet] = useState<AcademicSet | null>(null);
+  const [fallbackSections, setFallbackSections] = useState<Record<number, ClassSection[]>>({});
 
   const [formData, setFormData] = useState({
     academic_year_id: 0,
     class_id: 0,
-    section: 'A',
+    section: '',
     class_teacher_id: null as number | null,
     class_teacher_subject_name: '',
     class_teacher_subject_code: '',
@@ -88,6 +91,51 @@ export const AcademicSetsPage: React.FC = () => {
     capacity: 40,
     status: 'ACTIVE',
   });
+
+  const activeClasses = useMemo(() => {
+    return classList.filter((c) => !c.status || c.status.toLowerCase() === 'active' || c.is_active !== false);
+  }, [classList]);
+
+  const selectedClassSections = useMemo(() => {
+    if (!formData.class_id) return [];
+    const cls = classList.find((c) => Number(c.class_id) === Number(formData.class_id));
+    const embedded = (cls?.sections || []).filter(
+      (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+    );
+    if (embedded.length > 0) return embedded;
+    const fetched = fallbackSections[Number(formData.class_id)] || [];
+    return fetched.filter((s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false);
+  }, [classList, formData.class_id, fallbackSections]);
+
+  const loadSectionsForClass = async (classId: number, autoSelectFirst = false) => {
+    if (!classId) return;
+    const cls = classList.find((c) => Number(c.class_id) === Number(classId));
+    let sections = (cls?.sections || []).filter(
+      (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+    );
+
+    if (sections.length === 0) {
+      try {
+        const res = await classApi.getSectionsByClass(classId);
+        if (res.success && Array.isArray(res.data)) {
+          sections = res.data.filter(
+            (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+          );
+          setFallbackSections((prev) => ({ ...prev, [classId]: res.data }));
+        }
+      } catch (err) {
+        console.warn('[AcademicSetsPage] Failed to load sections for class:', classId, err);
+      }
+    }
+
+    if (autoSelectFirst) {
+      setFormData((prev) => ({
+        ...prev,
+        class_id: classId,
+        section: sections[0]?.section_name || '',
+      }));
+    }
+  };
 
   const [subjectFormData, setSubjectFormData] = useState({
     subject_name: '',
@@ -111,10 +159,15 @@ export const AcademicSetsPage: React.FC = () => {
   }, [dispatch, currentYearId]);
 
   const handleOpenCreate = () => {
+    const firstClass = activeClasses[0] || classList[0];
+    const firstClassId = firstClass?.class_id || 0;
+    const firstClassSections = (firstClass?.sections || []).filter(
+      (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+    );
     setFormData({
       academic_year_id: currentYearId,
-      class_id: classList[0]?.class_id || 0,
-      section: 'A',
+      class_id: firstClassId,
+      section: firstClassSections[0]?.section_name || '',
       class_teacher_id: null,
       class_teacher_subject_name: '',
       class_teacher_subject_code: '',
@@ -123,6 +176,9 @@ export const AcademicSetsPage: React.FC = () => {
       capacity: 40,
       status: 'ACTIVE',
     });
+    if (firstClassId && firstClassSections.length === 0) {
+      loadSectionsForClass(firstClassId, true);
+    }
     setCreateDialogOpen(true);
   };
 
@@ -140,6 +196,9 @@ export const AcademicSetsPage: React.FC = () => {
       capacity: row.capacity || 40,
       status: row.status,
     });
+    if (row.class_id) {
+      loadSectionsForClass(row.class_id, false);
+    }
     setEditDialogOpen(true);
   };
 
@@ -415,22 +474,45 @@ export const AcademicSetsPage: React.FC = () => {
               label="Select Class"
               fullWidth
               required
-              value={formData.class_id}
-              onChange={(e) => setFormData({ ...formData, class_id: Number(e.target.value) })}
+              value={formData.class_id || ''}
+              onChange={(e) => {
+                const newClassId = Number(e.target.value);
+                setFormData({ ...formData, class_id: newClassId, section: '' });
+                loadSectionsForClass(newClassId, true);
+              }}
             >
-              {classList.map((c) => (
+              {(activeClasses.length > 0 ? activeClasses : classList).map((c) => (
                 <MenuItem key={c.class_id} value={c.class_id}>
                   {c.class_name}
                 </MenuItem>
               ))}
             </TextField>
             <TextField
-              label="Section (e.g. A, B, C)"
+              select
+              label="Select Section"
               fullWidth
               required
               value={formData.section}
-              onChange={(e) => setFormData({ ...formData, section: e.target.value.toUpperCase() })}
-            />
+              onChange={(e) => setFormData({ ...formData, section: e.target.value })}
+              disabled={!formData.class_id}
+              helperText={
+                formData.class_id && selectedClassSections.length === 0
+                  ? 'No active sections found for this class. Add sections in Class Module first.'
+                  : 'Sections automatically loaded for selected class'
+              }
+            >
+              {selectedClassSections.length === 0 ? (
+                <MenuItem value="" disabled>
+                  No sections available for this class
+                </MenuItem>
+              ) : (
+                selectedClassSections.map((sec) => (
+                  <MenuItem key={sec.class_section_id} value={sec.section_name}>
+                    Section {sec.section_name}
+                  </MenuItem>
+                ))
+              )}
+            </TextField>
             <TextField
               select
               label="Class Teacher (Optional)"
@@ -524,8 +606,12 @@ export const AcademicSetsPage: React.FC = () => {
               label="Select Class"
               fullWidth
               required
-              value={formData.class_id}
-              onChange={(e) => setFormData({ ...formData, class_id: Number(e.target.value) })}
+              value={formData.class_id || ''}
+              onChange={(e) => {
+                const newClassId = Number(e.target.value);
+                setFormData({ ...formData, class_id: newClassId, section: '' });
+                loadSectionsForClass(newClassId, true);
+              }}
             >
               {classList.map((c) => (
                 <MenuItem key={c.class_id} value={c.class_id}>
@@ -534,12 +620,28 @@ export const AcademicSetsPage: React.FC = () => {
               ))}
             </TextField>
             <TextField
-              label="Section"
+              select
+              label="Select Section"
               fullWidth
               required
               value={formData.section}
-              onChange={(e) => setFormData({ ...formData, section: e.target.value.toUpperCase() })}
-            />
+              onChange={(e) => setFormData({ ...formData, section: e.target.value })}
+              disabled={!formData.class_id}
+              helperText={
+                formData.class_id && selectedClassSections.length === 0
+                  ? 'No active sections found for this class.'
+                  : undefined
+              }
+            >
+              {formData.section && !selectedClassSections.some((s) => s.section_name === formData.section) && (
+                <MenuItem value={formData.section}>Section {formData.section}</MenuItem>
+              )}
+              {selectedClassSections.map((sec) => (
+                <MenuItem key={sec.class_section_id} value={sec.section_name}>
+                  Section {sec.section_name}
+                </MenuItem>
+              ))}
+            </TextField>
             <TextField
               select
               label="Class Teacher"

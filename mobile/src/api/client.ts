@@ -1,7 +1,7 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse } from 'axios';
 import { storage } from '../shared/services/storage';
 
-const DEFAULT_BASE_URL = 'https://msikuvwxfh.execute-api.ap-south-1.amazonaws.com/prod';
+const DEFAULT_BASE_URL = 'https://pye63qbknk.execute-api.ap-south-1.amazonaws.com/prod';
 const DEFAULT_ORG_ID = '1001';
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_BASE_URL;

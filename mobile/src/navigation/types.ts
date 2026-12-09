@@ -40,6 +40,7 @@ export type ParentStackParamList = {
   ParentAttendance: undefined;
   ParentAssignments: undefined;
   ParentResults: undefined;
+  ParentFees: { studentId?: number; student_id?: number } | undefined;
   ParentNotifications: undefined;
   ParentEvents: undefined;
 };

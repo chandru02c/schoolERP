@@ -45,6 +45,8 @@ import {
   STUDENT_STATUS_LIST,
 } from '../../constants';
 import { StudentMaster } from '../../types/student';
+import classApi from '../../api/classApi';
+import { ClassMaster, ClassSection } from '../../types/class';
 
 const EditStudentPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -67,6 +69,18 @@ const EditStudentPage: React.FC = () => {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [photoUrl, setPhotoUrl] = useState<string>('');
   const [uploadingPhoto, setUploadingPhoto] = useState<boolean>(false);
+  const [activeClasses, setActiveClasses] = useState<ClassMaster[]>([]);
+
+  useEffect(() => {
+    classApi
+      .getClasses({ status: 'Active', limit: 100 })
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          setActiveClasses(res.data);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const orgId = Number(sessionService.getOrgId() || DEFAULT_ORG_ID || 1001);
 
@@ -128,8 +142,13 @@ const EditStudentPage: React.FC = () => {
 
   useEffect(() => {
     if (selectedStudent) {
+      const matched = activeClasses.find(
+        (c) =>
+          String(c.class_id) === String(selectedStudent.resolved_class_id || selectedStudent.class_id) ||
+          c.class_name.toLowerCase() === String(selectedStudent.class_name || selectedStudent.class_id || '').toLowerCase()
+      );
       setFormData({
-        class_id: selectedStudent.class_id || '',
+        class_id: matched ? String(matched.class_id) : (selectedStudent.class_id || ''),
         section_id: selectedStudent.section_id || '',
         roll_no: selectedStudent.roll_no || '',
         emis_no: selectedStudent.emis_no || '',
@@ -138,7 +157,15 @@ const EditStudentPage: React.FC = () => {
         is_active: selectedStudent.is_active ?? true,
       });
     }
-  }, [selectedStudent]);
+  }, [selectedStudent, activeClasses]);
+
+  const availableSections: ClassSection[] = React.useMemo(() => {
+    if (!formData.class_id) return [];
+    const matched = activeClasses.find((c) => String(c.class_id) === String(formData.class_id));
+    return (matched?.sections || []).filter(
+      (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+    );
+  }, [formData.class_id, activeClasses]);
 
   const handleChange = (field: keyof StudentMaster, value: any) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -313,15 +340,37 @@ const EditStudentPage: React.FC = () => {
               required
               label="Class"
               value={formData.class_id || ''}
-              onChange={(e) => handleChange('class_id', e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                const matched = activeClasses.find((c) => String(c.class_id) === String(val));
+                const firstSec = matched?.sections?.[0]?.section_name || '';
+                setFormData((prev) => ({
+                  ...prev,
+                  class_id: val,
+                  section_id: activeClasses.length > 0 ? firstSec : prev.section_id,
+                }));
+              }}
               error={!!formErrors.class_id}
               helperText={formErrors.class_id}
             >
-              {ADMISSION_CLASSES.map((cls) => (
-                <MenuItem key={cls} value={cls}>
-                  {cls}
-                </MenuItem>
-              ))}
+              {activeClasses.length > 0 ? (
+                activeClasses.map((cls) => (
+                  <MenuItem key={cls.class_id} value={String(cls.class_id)}>
+                    {cls.class_name}
+                  </MenuItem>
+                ))
+              ) : (
+                ADMISSION_CLASSES.map((cls) => (
+                  <MenuItem key={cls} value={cls}>
+                    {cls}
+                  </MenuItem>
+                ))
+              )}
+              {formData.class_id &&
+                activeClasses.length > 0 &&
+                !activeClasses.some((c) => String(c.class_id) === String(formData.class_id)) && (
+                  <MenuItem value={formData.class_id}>{student.class_name || formData.class_id}</MenuItem>
+                )}
             </TextField>
           </Grid>
 
@@ -333,11 +382,22 @@ const EditStudentPage: React.FC = () => {
               value={formData.section_id || ''}
               onChange={(e) => handleChange('section_id', e.target.value)}
             >
-              {STUDENT_SECTIONS.map((sec) => (
-                <MenuItem key={sec} value={sec}>
-                  Section {sec}
-                </MenuItem>
-              ))}
+              {formData.section_id &&
+                availableSections.length > 0 &&
+                !availableSections.some((s) => s.section_name === formData.section_id) && (
+                  <MenuItem value={formData.section_id}>Section {formData.section_id}</MenuItem>
+                )}
+              {activeClasses.length > 0 && availableSections.length > 0
+                ? availableSections.map((sec) => (
+                    <MenuItem key={sec.class_section_id} value={sec.section_name}>
+                      Section {sec.section_name}
+                    </MenuItem>
+                  ))
+                : STUDENT_SECTIONS.map((sec) => (
+                    <MenuItem key={sec} value={sec}>
+                      Section {sec}
+                    </MenuItem>
+                  ))}
             </TextField>
           </Grid>
 

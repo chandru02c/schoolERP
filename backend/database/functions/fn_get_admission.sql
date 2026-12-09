@@ -140,7 +140,7 @@ INTO v_single_record
     WHERE a.org_id = p_org_id
       AND a.is_deleted = FALSE
       AND (p_status IS NULL OR a.admission_status = p_status)
-      AND (p_class IS NULL OR a.admission_class = p_class)
+      AND (p_class IS NULL OR a.admission_class = p_class OR a.class_id::TEXT = p_class)
       AND (p_academic_year IS NULL OR a.academic_year = p_academic_year)
       AND (p_city IS NULL OR a.city ILIKE '%' || p_city || '%')
       AND (
@@ -169,7 +169,10 @@ INTO v_single_record
                 'academic_year', a.academic_year,
                 'application_date', a.application_date,
                 'admission_type', a.admission_type,
-                'admission_class', a.admission_class,
+                'class_id', a.class_id,
+                'section_id', a.section_id,
+                'admission_class', COALESCE(cm.class_name, a.admission_class),
+                'class_name', COALESCE(cm.class_name, a.admission_class),
                 'section', a.section,
                 'student_first_name', a.student_first_name,
                 'student_last_name', a.student_last_name,
@@ -197,7 +200,7 @@ INTO v_single_record
         WHERE a.org_id = p_org_id
           AND a.is_deleted = FALSE
           AND (p_status IS NULL OR a.admission_status = p_status)
-          AND (p_class IS NULL OR a.admission_class = p_class)
+          AND (p_class IS NULL OR a.admission_class = p_class OR a.class_id::TEXT = p_class)
           AND (p_academic_year IS NULL OR a.academic_year = p_academic_year)
           AND (p_city IS NULL OR a.city ILIKE '%' || p_city || '%')
           AND (
@@ -223,7 +226,8 @@ INTO v_single_record
             CASE WHEN LOWER(p_sort_by) = 'created_at' AND UPPER(p_sort_order) = 'ASC' THEN a.created_at END ASC,
             CASE WHEN LOWER(p_sort_by) = 'created_at' AND UPPER(p_sort_order) = 'DESC' THEN a.created_at END DESC
         LIMIT p_limit OFFSET v_offset
-    ) a;
+    ) a
+    LEFT JOIN school.class_master cm ON cm.class_id = a.class_id AND cm.org_id = a.org_id AND cm.is_deleted = FALSE;
 
     RETURN jsonb_build_object(
         'success', TRUE,

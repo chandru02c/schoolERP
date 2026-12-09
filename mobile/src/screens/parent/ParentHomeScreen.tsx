@@ -185,6 +185,14 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
         badge: 'Term 1',
       },
       {
+        id: 'fees',
+        title: 'Fees',
+        icon: 'wallet-outline' as const,
+        route: 'ParentFees',
+        color: '#059669',
+        badge: 'Due/Paid',
+      },
+      {
         id: 'notifications',
         title: 'Notifications',
         icon: 'notifications-outline' as const,

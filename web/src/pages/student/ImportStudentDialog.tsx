@@ -54,6 +54,8 @@ import {
 } from '../../constants';
 import { AdmissionApplication } from '../../types/admission';
 import { ImportStudentPayload } from '../../types/student';
+import classApi from '../../api/classApi';
+import { ClassMaster, ClassSection } from '../../types/class';
 
 interface ImportStudentDialogProps {
   open: boolean;
@@ -75,6 +77,20 @@ const ImportStudentDialog: React.FC<ImportStudentDialogProps> = ({ open, onClose
   const [search, setSearch] = useState<string>('');
   const [selectedClass, setSelectedClass] = useState<string>('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [activeClasses, setActiveClasses] = useState<ClassMaster[]>([]);
+
+  useEffect(() => {
+    if (open) {
+      classApi
+        .getClasses({ status: 'Active', limit: 100 })
+        .then((res) => {
+          if (res?.success && Array.isArray(res.data)) {
+            setActiveClasses(res.data);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [open]);
 
   // Single Import Sub-Dialog State
   const [singleTarget, setSingleTarget] = useState<AdmissionApplication | null>(null);
@@ -165,14 +181,29 @@ const ImportStudentDialog: React.FC<ImportStudentDialogProps> = ({ open, onClose
 
   const handleOpenSingleModal = (adm: AdmissionApplication) => {
     setSingleTarget(adm);
+    const matchedClass = activeClasses.find(
+      (c) =>
+        (adm.class_id && Number(c.class_id) === Number(adm.class_id)) ||
+        c.class_name.toLowerCase() === String(adm.admission_class || '').toLowerCase()
+    );
     setModalForm({
       admission_id: adm.id,
-      class_id: adm.admission_class || 'Class 1',
-      section_id: adm.section || 'A',
+      class_id: matchedClass ? String(matchedClass.class_id) : (adm.class_id ? String(adm.class_id) : (adm.admission_class || '')),
+      section_id: adm.section || matchedClass?.sections?.[0]?.section_name || 'A',
       roll_no: '',
       academic_year: academicYear || adm.academic_year || '2026-27',
     });
   };
+
+  const modalAvailableSections: ClassSection[] = useMemo(() => {
+    if (!modalForm.class_id) return [];
+    const matched = activeClasses.find(
+      (c) => String(c.class_id) === String(modalForm.class_id) || c.class_name === modalForm.class_id
+    );
+    return (matched?.sections || []).filter(
+      (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+    );
+  }, [modalForm.class_id, activeClasses]);
 
   const handleSingleImportSubmit = async () => {
     if (!singleTarget) return;
@@ -308,11 +339,17 @@ const ImportStudentDialog: React.FC<ImportStudentDialogProps> = ({ open, onClose
                 sx={{ minWidth: 140 }}
               >
                 <MenuItem value="">All Classes</MenuItem>
-                {ADMISSION_CLASSES.map((cls) => (
-                  <MenuItem key={cls} value={cls}>
-                    {cls}
-                  </MenuItem>
-                ))}
+                {activeClasses.length > 0
+                  ? activeClasses.map((cls) => (
+                      <MenuItem key={cls.class_id} value={cls.class_name}>
+                        {cls.class_name}
+                      </MenuItem>
+                    ))
+                  : ADMISSION_CLASSES.map((cls) => (
+                      <MenuItem key={cls} value={cls}>
+                        {cls}
+                      </MenuItem>
+                    ))}
               </TextField>
 
               {isYearSelected && (
@@ -542,13 +579,28 @@ const ImportStudentDialog: React.FC<ImportStudentDialogProps> = ({ open, onClose
             size="small"
             label="Class"
             value={modalForm.class_id}
-            onChange={(e) => setModalForm((prev) => ({ ...prev, class_id: e.target.value }))}
+            onChange={(e) => {
+              const val = e.target.value;
+              const matched = activeClasses.find((c) => String(c.class_id) === String(val));
+              const firstSec = matched?.sections?.[0]?.section_name || '';
+              setModalForm((prev) => ({
+                ...prev,
+                class_id: val,
+                section_id: activeClasses.length > 0 ? firstSec : prev.section_id,
+              }));
+            }}
           >
-            {ADMISSION_CLASSES.map((cls) => (
-              <MenuItem key={cls} value={cls}>
-                {cls}
-              </MenuItem>
-            ))}
+            {activeClasses.length > 0
+              ? activeClasses.map((cls) => (
+                  <MenuItem key={cls.class_id} value={String(cls.class_id)}>
+                    {cls.class_name}
+                  </MenuItem>
+                ))
+              : ADMISSION_CLASSES.map((cls) => (
+                  <MenuItem key={cls} value={cls}>
+                    {cls}
+                  </MenuItem>
+                ))}
           </TextField>
 
           <TextField
@@ -559,11 +611,22 @@ const ImportStudentDialog: React.FC<ImportStudentDialogProps> = ({ open, onClose
             value={modalForm.section_id}
             onChange={(e) => setModalForm((prev) => ({ ...prev, section_id: e.target.value }))}
           >
-            {STUDENT_SECTIONS.map((sec) => (
-              <MenuItem key={sec} value={sec}>
-                Section {sec}
-              </MenuItem>
-            ))}
+            {modalForm.section_id &&
+              modalAvailableSections.length > 0 &&
+              !modalAvailableSections.some((s) => s.section_name === modalForm.section_id) && (
+                <MenuItem value={modalForm.section_id}>Section {modalForm.section_id}</MenuItem>
+              )}
+            {activeClasses.length > 0 && modalAvailableSections.length > 0
+              ? modalAvailableSections.map((sec) => (
+                  <MenuItem key={sec.class_section_id} value={sec.section_name}>
+                    Section {sec.section_name}
+                  </MenuItem>
+                ))
+              : STUDENT_SECTIONS.map((sec) => (
+                  <MenuItem key={sec} value={sec}>
+                    Section {sec}
+                  </MenuItem>
+                ))}
           </TextField>
 
           <TextField
