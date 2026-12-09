@@ -22,6 +22,7 @@ import ParentResultScreen from '../screens/parent/ParentResultScreen';
 import ParentNotificationScreen from '../screens/parent/ParentNotificationScreen';
 import ParentEventsScreen from '../screens/parent/ParentEventsScreen';
 import ParentStudentDetailScreen from '../screens/parent/ParentStudentDetailScreen';
+import ParentFeesScreen from '../screens/parent/ParentFeesScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -110,6 +111,7 @@ export const ParentNavigator: React.FC = () => {
       <Stack.Screen name="ParentAttendance" component={ParentAttendanceScreen} />
       <Stack.Screen name="ParentTimetable" component={ParentTimetableScreen} />
       <Stack.Screen name="ParentResults" component={ParentResultScreen} />
+      <Stack.Screen name="ParentFees" component={ParentFeesScreen} />
       <Stack.Screen name="ParentNotifications" component={ParentNotificationScreen} />
       <Stack.Screen name="ParentEvents" component={ParentEventsScreen} />
       <Stack.Screen name="ParentCalendar" component={ParentCalendarScreen} />

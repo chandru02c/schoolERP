@@ -1,13 +1,13 @@
 {
   "name": "school_get_teacher_leave",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "version": "2.0.0",
+  "description": "AWS Lambda",
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-ssm": "^3.731.0",
+    "pg": "^8.13.1"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs"
+  "engines": {
+    "node": ">=22.0.0"
+  }
 }

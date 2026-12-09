@@ -300,7 +300,7 @@ const ViewStudentPage: React.FC = () => {
                   {fullName}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {student.class_id} {student.section_id ? `- Section ${student.section_id}` : ''} • Academic Year: {student.academic_year}
+                  {student.class_name || student.class_id} {(student.section_name || student.section_id) ? `- Section ${student.section_name || student.section_id}` : ''} • Academic Year: {student.academic_year}
                 </Typography>
               </Box>
             </Box>

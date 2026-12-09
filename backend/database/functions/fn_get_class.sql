@@ -35,7 +35,7 @@ BEGIN
     -- Standardize pagination defaults
     IF p_page IS NULL OR p_page < 1 THEN p_page := 1; END IF;
     IF p_limit IS NULL OR p_limit < 1 THEN p_limit := 10; END IF;
-    IF p_limit > 100 THEN p_limit := 100; END IF;
+    IF p_limit > 200 THEN p_limit := 200; END IF;
     v_offset := (p_page - 1) * p_limit;
 
     p_search := TRIM(p_search);
@@ -131,13 +131,25 @@ BEGIN
                   AND s.is_deleted = FALSE
             ) AS section_count,
             (
+                SELECT COUNT(*)::INT
+                FROM school.class_section s
+                WHERE s.class_id = c.class_id
+                  AND s.org_id = c.org_id
+                  AND s.is_deleted = FALSE
+                  AND LOWER(TRIM(COALESCE(s.status, 'Active'))) = 'active'
+            ) AS active_sections,
+            (
                 SELECT COALESCE(
                     jsonb_agg(
                         jsonb_build_object(
                             'class_section_id', s.class_section_id,
+                            'class_id', s.class_id,
+                            'org_id', s.org_id,
                             'section_name', s.section_name,
                             'section_code', s.section_code,
-                            'status', s.status
+                            'description', s.description,
+                            'status', s.status,
+                            'is_active', s.is_active
                         )
                         ORDER BY s.class_section_id ASC
                     ),

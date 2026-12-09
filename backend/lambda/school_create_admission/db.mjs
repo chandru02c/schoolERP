@@ -13,6 +13,7 @@ const { Pool } = pkg;
 
 const SSM_PARAM_NAME = 'School-data';
 let pool = null;
+let poolPromise = null;
 
 /**
  * Reads database credentials from AWS SSM Parameter Store.
@@ -34,24 +35,33 @@ async function getCredentials() {
  * @returns {Promise<Pool>} PostgreSQL pool instance.
  */
 export async function getPool() {
-    if (!pool) {
-        const creds = await getCredentials();
-        pool = new Pool({
+    if (pool) return pool;
+    if (!poolPromise) {
+        poolPromise = (async () => {
+            const creds = await getCredentials();
+            const createdPool = new Pool({
             host: creds.host,
             port: creds.port || 5432,
             database: creds.database,
             user: creds.username,
             password: creds.password,
-            max: 5,
-            idleTimeoutMillis: 30000,
+            max: Number(process.env.DB_POOL_MAX) || 2,
+            idleTimeoutMillis: Number(process.env.DB_IDLE_TIMEOUT) || 10000,
             connectionTimeoutMillis: 5000,
+            allowExitOnIdle: true,
             ssl: {
                 rejectUnauthorized: false
             }
         });
-        pool.on('error', (err) => console.error('[DB POOL ERROR]', err));
+            createdPool.on('error', (err) => console.error('[DB POOL ERROR]', err));
+            pool = createdPool;
+            return pool;
+        })().catch((err) => {
+            poolPromise = null;
+            throw err;
+        });
     }
-    return pool;
+    return poolPromise;
 }
 
 /**
@@ -65,6 +75,7 @@ export async function getPool() {
 export async function dbExecute(queryText, values, orgId) {
     const p = await getPool();
     const client = await p.connect();
+    let releaseError = null;
     try {
         await client.query('BEGIN');
         await client.query("SELECT set_config('app.current_org_id', $1::text, true)", [String(orgId)]);
@@ -73,10 +84,15 @@ export async function dbExecute(queryText, values, orgId) {
         const rawResponse = res.rows?.length > 0 ? res.rows[0].p_response : null;
         return typeof rawResponse === 'string' ? JSON.parse(rawResponse) : rawResponse;
     } catch (err) {
-        await client.query('ROLLBACK');
+        try {
+            await client.query('ROLLBACK');
+        } catch (rbErr) {
+            releaseError = rbErr;
+            console.error('[DB ROLLBACK ERROR]', rbErr);
+        }
         console.error('[DB EXECUTE ERROR]', err);
         throw err;
     } finally {
-        client.release();
+        client.release(releaseError || undefined);
     }
 }

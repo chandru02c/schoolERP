@@ -329,7 +329,7 @@ BEGIN
                     ), '[]'::jsonb)
                     FROM school.student_exam_marks m
                     JOIN school.academic_exam ex ON m.exam_id = ex.exam_id AND m.org_id = ex.org_id
-                    WHERE m.student_id = e.student_id AND ex.academic_year_id = e.academic_year_id AND m.org_id = p_org_id AND m.is_deleted = FALSE
+                    WHERE m.student_id = e.student_id AND ex.academic_year_id = e.academic_year_id AND m.org_id = p_org_id AND m.is_deleted = FALSE AND ex.is_deleted = FALSE
                 )
             ) ORDER BY y.start_date DESC
         ), '[]'::jsonb)
@@ -472,6 +472,15 @@ BEGIN
                     WHEN p_teacher_id IS NULL THEN TRUE
                     WHEN ex.teacher_id = p_teacher_id THEN TRUE
                     WHEN s.class_teacher_id = p_teacher_id THEN TRUE
+                    WHEN EXISTS (
+                        SELECT 1 FROM school.subject_teacher_assignment sta
+                        WHERE sta.org_id = ex.org_id
+                          AND sta.academic_set_id = ex.academic_set_id
+                          AND sta.teacher_id = p_teacher_id
+                          AND LOWER(TRIM(sta.subject_name)) = LOWER(TRIM(ex.subject_name))
+                          AND sta.is_deleted = FALSE
+                          AND COALESCE(UPPER(sta.status), 'ACTIVE') = 'ACTIVE'
+                    ) THEN TRUE
                     ELSE FALSE
                 END AS is_assigned_to_teacher,
                 COALESCE(cm.class_name, 'Class ' || s.class_id) AS class_name,
@@ -490,6 +499,15 @@ BEGIN
                   p_teacher_id IS NULL 
                   OR ex.teacher_id = p_teacher_id 
                   OR s.class_teacher_id = p_teacher_id
+                  OR EXISTS (
+                      SELECT 1 FROM school.subject_teacher_assignment sta
+                      WHERE sta.org_id = ex.org_id
+                        AND sta.academic_set_id = ex.academic_set_id
+                        AND sta.teacher_id = p_teacher_id
+                        AND LOWER(TRIM(sta.subject_name)) = LOWER(TRIM(ex.subject_name))
+                        AND sta.is_deleted = FALSE
+                        AND COALESCE(UPPER(sta.status), 'ACTIVE') = 'ACTIVE'
+                  )
               )
         ),
         grouped_exams AS (
@@ -607,8 +625,8 @@ BEGIN
         JOIN school.student_enrollment e ON ex.academic_set_id = e.academic_set_id AND ex.org_id = e.org_id AND e.is_deleted = FALSE
         JOIN school.student_master sm ON e.student_id = sm.student_id AND e.org_id = sm.org_id
         LEFT JOIN school.admission_application adm ON sm.admission_id = adm.id AND sm.org_id = adm.org_id
-        LEFT JOIN school.student_exam_marks m ON ex.exam_id = m.exam_id AND e.student_id = m.student_id AND m.is_deleted = FALSE
-        WHERE ex.exam_id = p_exam_id AND ex.org_id = p_org_id;
+        LEFT JOIN school.student_exam_marks m ON ex.exam_id = m.exam_id AND ex.org_id = m.org_id AND e.student_id = m.student_id AND m.is_deleted = FALSE
+        WHERE ex.exam_id = p_exam_id AND ex.org_id = p_org_id AND ex.is_deleted = FALSE;
 
         RETURN jsonb_build_object(
             'success', TRUE,

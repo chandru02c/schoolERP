@@ -1,0 +1,14 @@
+{
+  "name": "school_manage_fees",
+  "version": "1.0.0",
+  "description": "AWS Lambda - Fees Management Module (Node.js 22.x ES Modules)",
+  "type": "module",
+  "main": "index.mjs",
+  "dependencies": {
+    "@aws-sdk/client-ssm": "^3.758.0",
+    "pg": "^8.13.3"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

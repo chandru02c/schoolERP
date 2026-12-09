@@ -70,10 +70,14 @@ export const handler = async (event) => {
     }
 
     const headers = event.headers || {};
+    const queryParamsForOrg = event.queryStringParameters || {};
     const orgId = Number(
         headers['org_id'] ||
         headers['Org_Id'] ||
         headers['ORG_ID'] ||
+        headers['x-org-id'] ||
+        queryParamsForOrg.org_id ||
+        queryParamsForOrg.orgId ||
         event.requestContext?.authorizer?.claims?.['custom:org_id']
     );
 

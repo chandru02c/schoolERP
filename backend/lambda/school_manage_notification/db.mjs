@@ -9,6 +9,7 @@ import pkg from 'pg';
 const { Pool } = pkg;
 const SSM_PARAM_NAME = 'School-data';
 let pool = null;
+let poolPromise = null;
 
 async function getCredentials() {
     try {
@@ -32,27 +33,37 @@ async function getCredentials() {
 }
 
 export async function getPool() {
-    if (!pool) {
-        const creds = await getCredentials();
-        pool = new Pool({
+    if (pool) return pool;
+    if (!poolPromise) {
+        poolPromise = (async () => {
+            const creds = await getCredentials();
+            const createdPool = new Pool({
             host: creds.host,
             port: creds.port || 5432,
             database: creds.database,
             user: creds.username,
             password: creds.password,
-            max: 5,
-            idleTimeoutMillis: 30000,
+            max: Number(process.env.DB_POOL_MAX) || 2,
+            idleTimeoutMillis: Number(process.env.DB_IDLE_TIMEOUT) || 10000,
             connectionTimeoutMillis: 5000,
+            allowExitOnIdle: true,
             ssl: process.env.NODE_ENV === 'development' ? false : { rejectUnauthorized: false }
         });
-        pool.on('error', (err) => console.error('[DB POOL ERROR]', err));
+            createdPool.on('error', (err) => console.error('[DB POOL ERROR]', err));
+            pool = createdPool;
+            return pool;
+        })().catch((err) => {
+            poolPromise = null;
+            throw err;
+        });
     }
-    return pool;
+    return poolPromise;
 }
 
 export async function dbExecute(queryText, values, orgId) {
     const p = await getPool();
     const client = await p.connect();
+    let releaseError = null;
     try {
         await client.query('BEGIN');
         if (orgId) {
@@ -62,11 +73,16 @@ export async function dbExecute(queryText, values, orgId) {
         await client.query('COMMIT');
         return res.rows?.[0]?.p_result || res.rows || { success: true };
     } catch (err) {
-        await client.query('ROLLBACK');
+        try {
+            await client.query('ROLLBACK');
+        } catch (rbErr) {
+            releaseError = rbErr;
+            console.error('[DB ROLLBACK ERROR]', rbErr);
+        }
         console.error('[DB EXECUTE ERROR]', err);
         throw err;
     } finally {
-        client.release();
+        client.release(releaseError || undefined);
     }
 }
 

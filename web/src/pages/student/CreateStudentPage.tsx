@@ -3,7 +3,7 @@
  * Description: Registration form for enrolling a new student into the school system.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Card,
@@ -32,6 +32,8 @@ import {
   ACADEMIC_YEARS,
   STUDENT_STATUS_LIST,
 } from '../../constants';
+import classApi from '../../api/classApi';
+import { ClassMaster, ClassSection } from '../../types/class';
 
 const CreateStudentPage: React.FC = () => {
   const { teacherId: routeTeacherId } = useParams<{ teacherId: string }>();
@@ -39,14 +41,15 @@ const CreateStudentPage: React.FC = () => {
   const teacherId = routeTeacherId || sessionStorage.getItem('teacher_id') || '1';
 
   const [loading, setLoading] = useState(false);
+  const [activeClasses, setActiveClasses] = useState<ClassMaster[]>([]);
   const [formData, setFormData] = useState({
     first_name: '',
     last_name: '',
     admission_no: '',
-    class_id: '10',
-    section_id: 'A',
+    class_id: '',
+    section_id: '',
     roll_no: '',
-    academic_year: '2025-2026',
+    academic_year: '2026-27',
     gender: 'Male',
     dob: '',
     blood_group: '',
@@ -57,6 +60,33 @@ const CreateStudentPage: React.FC = () => {
     student_status: 'Active',
     is_active: true,
   });
+
+  useEffect(() => {
+    classApi
+      .getClasses({ status: 'Active', limit: 100 })
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          setActiveClasses(res.data);
+          if (res.data.length > 0) {
+            const first = res.data[0];
+            setFormData((prev) => ({
+              ...prev,
+              class_id: prev.class_id || String(first.class_id),
+              section_id: prev.section_id || first.sections?.[0]?.section_name || '',
+            }));
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const availableSections: ClassSection[] = useMemo(() => {
+    if (!formData.class_id) return [];
+    const matched = activeClasses.find((c) => String(c.class_id) === String(formData.class_id));
+    return (matched?.sections || []).filter(
+      (s) => !s.status || s.status.toLowerCase() === 'active' || s.is_active !== false
+    );
+  }, [formData.class_id, activeClasses]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
@@ -244,11 +274,27 @@ const CreateStudentPage: React.FC = () => {
                     label="Class"
                     name="class_id"
                     value={formData.class_id}
-                    onChange={handleChange}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matched = activeClasses.find((c) => String(c.class_id) === String(val));
+                      setFormData((prev) => ({
+                        ...prev,
+                        class_id: val,
+                        section_id: matched?.sections?.[0]?.section_name || '',
+                      }));
+                    }}
                   >
-                    {ADMISSION_CLASSES.map((c) => (
-                      <MenuItem key={c} value={c}>Class {c}</MenuItem>
-                    ))}
+                    {activeClasses.length > 0
+                      ? activeClasses.map((c) => (
+                          <MenuItem key={c.class_id} value={String(c.class_id)}>
+                            {c.class_name}
+                          </MenuItem>
+                        ))
+                      : ADMISSION_CLASSES.map((c) => (
+                          <MenuItem key={c} value={c}>
+                            {c}
+                          </MenuItem>
+                        ))}
                   </TextField>
                   <TextField
                     select
@@ -258,9 +304,17 @@ const CreateStudentPage: React.FC = () => {
                     value={formData.section_id}
                     onChange={handleChange}
                   >
-                    {STUDENT_SECTIONS.map((s) => (
-                      <MenuItem key={s} value={s}>Section {s}</MenuItem>
-                    ))}
+                    {activeClasses.length > 0 && availableSections.length > 0
+                      ? availableSections.map((s) => (
+                          <MenuItem key={s.class_section_id} value={s.section_name}>
+                            Section {s.section_name}
+                          </MenuItem>
+                        ))
+                      : STUDENT_SECTIONS.map((s) => (
+                          <MenuItem key={s} value={s}>
+                            Section {s}
+                          </MenuItem>
+                        ))}
                   </TextField>
                   <TextField
                     fullWidth

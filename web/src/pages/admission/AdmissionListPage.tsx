@@ -54,6 +54,8 @@ import {
   updateAdmissionStatus,
   deleteAdmission,
 } from '../../redux/slices/admissionSlice';
+import classApi from '../../api/classApi';
+import { ClassMaster } from '../../types/class';
 import {
   ROUTES,
   ADMISSION_STATUS_LIST,
@@ -80,6 +82,18 @@ const AdmissionListPage: React.FC = () => {
 
   // Document Upload Modal state
   const [uploadDocTarget, setUploadDocTarget] = useState<any | null>(null);
+  const [classOptions, setClassOptions] = useState<ClassMaster[]>([]);
+
+  useEffect(() => {
+    classApi
+      .getClasses({ status: 'Active', limit: 100 })
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          setClassOptions(res.data);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     dispatch(fetchAdmissions(filters));
@@ -216,11 +230,17 @@ const AdmissionListPage: React.FC = () => {
               onChange={(e) => handleFilterChange('admission_class', e.target.value)}
             >
               <MenuItem value="">All Classes</MenuItem>
-              {ADMISSION_CLASSES.map((c) => (
-                <MenuItem key={c} value={c}>
-                  {c}
-                </MenuItem>
-              ))}
+              {classOptions.length > 0
+                ? classOptions.map((c) => (
+                    <MenuItem key={c.class_id} value={c.class_name}>
+                      {c.class_name}
+                    </MenuItem>
+                  ))
+                : ADMISSION_CLASSES.map((c) => (
+                    <MenuItem key={c} value={c}>
+                      {c}
+                    </MenuItem>
+                  ))}
             </TextField>
           </Grid>
           <Grid item xs={12} sm={6} md={2.5}>

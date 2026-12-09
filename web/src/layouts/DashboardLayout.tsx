@@ -128,7 +128,7 @@ const getAdminNavItems = (teacherId: string | number): NavItem[] => [
     ],
   },
 
-  // { label: 'Fees', path: `/admin/${teacherId}/fees`, icon: <PaymentIcon />, badge: 3 },
+  { label: 'Fees Management', path: `/admin/${teacherId}/fees`, icon: <PaymentIcon /> },
   // { label: 'Library', path: `/admin/${teacherId}/library`, icon: <LocalLibraryIcon /> },
   // { label: 'Transport', path: `/admin/${teacherId}/transport`, icon: <DirectionsBusIcon /> },
   { label: 'Parents', path: `/admin/${teacherId}/parents`, icon: <FamilyRestroomIcon /> },

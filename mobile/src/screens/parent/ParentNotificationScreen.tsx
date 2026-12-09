@@ -104,6 +104,14 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
     ) {
       navigation.navigate('ParentAssignments');
     } else if (
+      targetScreen === 'ParentFees' ||
+      notifType.includes('FEE') ||
+      item.category === 'FEE'
+    ) {
+      navigation.navigate('ParentFees', {
+        studentId: item.metadata?.student_id,
+      });
+    } else if (
       targetScreen === 'ParentEvents' ||
       notifType.includes('EVENT') ||
       item.type === 'event'
@@ -124,6 +132,9 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
     }
     if (combined.includes('ASSIGN')) {
       return { name: 'book' as const, color: '#7C3AED', bg: '#F5F3FF' };
+    }
+    if (combined.includes('FEE')) {
+      return { name: 'wallet' as const, color: '#059669', bg: '#ECFDF5' };
     }
     if (combined.includes('EVENT')) {
       return { name: 'megaphone' as const, color: colors.primary, bg: colors.primaryLighter };

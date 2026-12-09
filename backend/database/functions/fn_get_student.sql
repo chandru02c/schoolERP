@@ -52,7 +52,10 @@ SELECT
         'emis_no', s.emis_no,
         'academic_year', s.academic_year,
         'class_id', s.class_id,
+        'resolved_class_id', cm.class_id,
+        'class_name', COALESCE(cm.class_name, a.admission_class, s.class_id),
         'section_id', s.section_id,
+        'section_name', COALESCE(cs.section_name, s.section_id),
         'student_status', s.student_status,
         'admission_imported_at', s.admission_imported_at,
         'is_active', s.is_active,
@@ -171,6 +174,15 @@ FROM school.student_master s
 JOIN school.admission_application a
     ON s.admission_id = a.id
    AND s.org_id = a.org_id
+LEFT JOIN school.class_master cm
+    ON cm.org_id = s.org_id
+   AND cm.is_deleted = FALSE
+   AND (cm.class_id::TEXT = s.class_id::TEXT OR LOWER(TRIM(cm.class_name)) = LOWER(TRIM(s.class_id::TEXT)))
+LEFT JOIN school.class_section cs
+    ON cs.org_id = s.org_id
+   AND cs.class_id = cm.class_id
+   AND cs.is_deleted = FALSE
+   AND (cs.class_section_id::TEXT = s.section_id::TEXT OR LOWER(TRIM(cs.section_name)) = LOWER(TRIM(s.section_id::TEXT)))
 WHERE s.student_id = p_student_id
   AND s.org_id = p_org_id
   AND s.is_deleted = FALSE;
@@ -210,9 +222,18 @@ WHERE s.student_id = p_student_id
     JOIN school.admission_application a
       ON s.admission_id = a.id
      AND s.org_id = a.org_id
+    LEFT JOIN school.class_master cm
+      ON cm.org_id = s.org_id
+     AND cm.is_deleted = FALSE
+     AND (cm.class_id::TEXT = s.class_id::TEXT OR LOWER(TRIM(cm.class_name)) = LOWER(TRIM(s.class_id::TEXT)))
     WHERE s.org_id = p_org_id
       AND s.is_deleted = FALSE
-      AND (p_class_id IS NULL OR p_class_id = '' OR s.class_id = p_class_id)
+      AND (
+          p_class_id IS NULL OR p_class_id = '' OR
+          s.class_id = p_class_id OR
+          cm.class_id::TEXT = p_class_id OR
+          LOWER(TRIM(cm.class_name)) = LOWER(TRIM(p_class_id))
+      )
       AND (p_section_id IS NULL OR p_section_id = '' OR s.section_id = p_section_id)
       AND (p_academic_year IS NULL OR p_academic_year = '' OR s.academic_year = p_academic_year)
       AND (p_student_status IS NULL OR p_student_status = '' OR s.student_status ILIKE p_student_status)
@@ -247,7 +268,10 @@ WHERE s.student_id = p_student_id
                 'emis_no', s.emis_no,
                 'academic_year', s.academic_year,
                 'class_id', s.class_id,
+                'resolved_class_id', s.resolved_class_id,
+                'class_name', COALESCE(s.resolved_class_name, a.admission_class, s.class_id),
                 'section_id', s.section_id,
+                'section_name', COALESCE(s.resolved_section_name, s.section_id),
                 'student_status', s.student_status,
                 'is_active', s.is_active,
                 'created_at', s.created_at,
@@ -289,14 +313,29 @@ WHERE s.student_id = p_student_id
     )
     INTO v_student_list
     FROM (
-        SELECT s.*, a.student_first_name, a.student_middle_name, a.student_last_name, a.application_no, a.gender, a.dob, a.blood_group, a.student_photo, a.father_name, a.father_mobile, a.mother_name, a.mother_mobile, a.city, a.state
+        SELECT s.*, cm.class_id AS resolved_class_id, cm.class_name AS resolved_class_name, cs.section_name AS resolved_section_name,
+               a.student_first_name, a.student_middle_name, a.student_last_name, a.application_no, a.gender, a.dob, a.blood_group, a.student_photo, a.father_name, a.father_mobile, a.mother_name, a.mother_mobile, a.city, a.state
         FROM school.student_master s
         JOIN school.admission_application a
           ON s.admission_id = a.id
          AND s.org_id = a.org_id
+        LEFT JOIN school.class_master cm
+          ON cm.org_id = s.org_id
+         AND cm.is_deleted = FALSE
+         AND (cm.class_id::TEXT = s.class_id::TEXT OR LOWER(TRIM(cm.class_name)) = LOWER(TRIM(s.class_id::TEXT)))
+        LEFT JOIN school.class_section cs
+          ON cs.org_id = s.org_id
+         AND cs.class_id = cm.class_id
+         AND cs.is_deleted = FALSE
+         AND (cs.class_section_id::TEXT = s.section_id::TEXT OR LOWER(TRIM(cs.section_name)) = LOWER(TRIM(s.section_id::TEXT)))
         WHERE s.org_id = p_org_id
           AND s.is_deleted = FALSE
-          AND (p_class_id IS NULL OR p_class_id = '' OR s.class_id = p_class_id)
+          AND (
+              p_class_id IS NULL OR p_class_id = '' OR
+              s.class_id = p_class_id OR
+              cm.class_id::TEXT = p_class_id OR
+              LOWER(TRIM(cm.class_name)) = LOWER(TRIM(p_class_id))
+          )
           AND (p_section_id IS NULL OR p_section_id = '' OR s.section_id = p_section_id)
           AND (p_academic_year IS NULL OR p_academic_year = '' OR s.academic_year = p_academic_year)
           AND (p_student_status IS NULL OR p_student_status = '' OR s.student_status ILIKE p_student_status)

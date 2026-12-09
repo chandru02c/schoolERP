@@ -8,6 +8,7 @@
  * Storage Paths:
  *   Admission: school-data/{org_id}/student/{student_id}/{timestamp}_{filename}
  *   Teacher:   school-data/{org_id}/teacher/{teacher_id}/{timestamp}_{filename}
+ *   Fee Slip:  school-data/{org_id}/fees/{student_id}/{timestamp}_{filename}
  */
 
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -170,8 +171,8 @@ export const handler = async (event) => {
         return respond(400, false, 'org_id is mandatory in headers or request body.');
     }
 
-    if (!moduleType || !['ADMISSION', 'TEACHER', 'STUDENT', 'PARENT'].includes(moduleType)) {
-        return respond(400, false, 'module parameter is required and must be ADMISSION, TEACHER, STUDENT, or PARENT.');
+    if (!moduleType || !['ADMISSION', 'TEACHER', 'STUDENT', 'PARENT', 'FEE', 'FEES'].includes(moduleType)) {
+        return respond(400, false, 'module parameter is required and must be ADMISSION, TEACHER, STUDENT, PARENT, or FEE.');
     }
 
     if (!entityId) {
@@ -201,6 +202,22 @@ export const handler = async (event) => {
             result = await generateTeacherDocumentUrl(orgId, entityId, fileName, contentType || 'application/pdf');
         } else if (moduleType === 'PARENT') {
             result = await generateParentDocumentUrl(orgId, entityId, fileName, contentType || 'application/pdf');
+        } else if (moduleType === 'FEE' || moduleType === 'FEES') {
+            const sanitizedFileName = `${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+            const s3Key = `school-data/${orgId}/fees/${entityId}/${sanitizedFileName}`;
+            const command = new PutObjectCommand({
+                Bucket: S3_BUCKET,
+                Key: s3Key,
+                ContentType: contentType || 'application/pdf'
+            });
+            const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: PRESIGNED_EXPIRY_SECONDS });
+            result = {
+                uploadUrl,
+                bucket: S3_BUCKET,
+                s3Key,
+                fileUrl: `https://${S3_BUCKET}.s3.${S3_REGION}.amazonaws.com/${s3Key}`,
+                expiresInSeconds: PRESIGNED_EXPIRY_SECONDS
+            };
         }
 
         return respond(200, true, 'Pre-Signed Upload URL generated successfully.', result);

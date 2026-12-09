@@ -56,6 +56,11 @@ export const API_ENDPOINTS = {
   NOTIFICATIONS_READ: '/notifications/read',
   NOTIFICATIONS_READ_ALL: '/notifications/read-all',
   NOTIFICATIONS_SEND: '/notifications/send',
+  // Fees Management
+  FEES: '/fees',
+  FEES_STRUCTURES: '/fees/structures',
+  FEES_STUDENTS: '/fees/students',
+  FEES_REMINDERS: '/fees/reminders',
 } as const;
 
 // Route Paths

@@ -50,8 +50,8 @@ BEGIN
 
     -- 2. Fetch admission baseline academic details
     SELECT 
-        admission_class,
-        section,
+        COALESCE(class_id::VARCHAR, admission_class),
+        COALESCE(section, section_id::VARCHAR),
         academic_year
     INTO 
         v_adm_class,

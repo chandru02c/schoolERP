@@ -100,6 +100,7 @@ BEGIN
       AND (
             p_class IS NULL
             OR a.admission_class = p_class
+            OR a.class_id::TEXT = p_class
       );
 
     -------------------------------------------------------------------------
@@ -124,7 +125,10 @@ BEGIN
                 'application_date', a.application_date,
                 'admission_date', a.application_date,
                 'admission_type', a.admission_type,
-                'admission_class', a.admission_class,
+                'class_id', a.class_id,
+                'section_id', a.section_id,
+                'admission_class', COALESCE(cm.class_name, a.admission_class),
+                'class_name', COALESCE(cm.class_name, a.admission_class),
                 'section', a.section,
                 'admission_status', a.admission_status,
 
@@ -197,11 +201,13 @@ BEGIN
           AND (
                 p_class IS NULL
                 OR a.admission_class = p_class
+                OR a.class_id::TEXT = p_class
           )
         ORDER BY a.id ASC
         LIMIT p_limit
         OFFSET v_offset
-    ) a;
+    ) a
+    LEFT JOIN school.class_master cm ON cm.class_id = a.class_id AND cm.org_id = a.org_id AND cm.is_deleted = FALSE;
 
     -------------------------------------------------------------------------
     -- Response
