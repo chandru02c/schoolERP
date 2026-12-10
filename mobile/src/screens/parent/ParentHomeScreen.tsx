@@ -182,7 +182,15 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
         icon: 'trophy-outline' as const,
         route: 'ParentResults',
         color: '#D97706',
-        badge: 'Term 1',
+        badge: 'Published',
+      },
+      {
+        id: 'reportCards',
+        title: 'Report Cards',
+        icon: 'document-text-outline' as const,
+        route: 'ParentReportCards',
+        color: '#7C3AED',
+        badge: 'PDF',
       },
       {
         id: 'fees',

@@ -1,8 +1,9 @@
 import React from 'react';
 import { Box, Typography, Breadcrumbs, Link, Divider } from '@mui/material';
 import { NavigateNext as NavigateNextIcon } from '@mui/icons-material';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { BreadcrumbItem } from '../../types';
+import { sessionService } from '../../utils/sessionService';
 
 interface PageHeaderProps {
   title: string;
@@ -20,11 +21,12 @@ const PageHeader: React.FC<PageHeaderProps> = ({
   icon,
 }) => {
   const navigate = useNavigate();
+  const { teacherId: routeTeacherId } = useParams<{ teacherId?: string }>();
   const resolveCrumbPath = (path?: string) => {
     if (!path) return undefined;
     if (path.startsWith('/dashboard') || path === '/dashboard') {
-      const teacherId = sessionStorage.getItem('teacher_id') || '1';
-      const role = String(sessionStorage.getItem('user_type') || 'ADMIN').toUpperCase();
+      const teacherId = routeTeacherId || sessionService.getTeacherId() || '1';
+      const role = String(sessionService.getUserType() || 'ADMIN').toUpperCase();
       const userType = role === 'ADMIN' ? 'admin' : 'teacher';
       const sub = path.replace(/^\/dashboard\/?/, '');
       return sub ? `/${userType}/${teacherId}/${sub}` : `/${userType}/${teacherId}/dashboard`;

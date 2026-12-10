@@ -58,6 +58,7 @@ const TeacherAssignmentPage = lazy(() => import('../pages/academic/TeacherAssign
 const StudentPromotionPage = lazy(() => import('../pages/academic/StudentPromotionPage'));
 const AcademicCalendarPage = lazy(() => import('../pages/academic/AcademicCalendarPage'));
 const AcademicExamsPage = lazy(() => import('../pages/academic/AcademicExamsPage'));
+const ReportCardsPage = lazy(() => import('../pages/academic/ReportCardsPage'));
 const AcademicTimetablePage = lazy(() => import('../pages/academic/AcademicTimetablePage'));
 
 // Attendance Module
@@ -152,7 +153,12 @@ export const AdminRoutes: React.FC = () => {
           <Route path="academic/promotions" element={<PageSuspense><StudentPromotionPage /></PageSuspense>} />
           <Route path="academic/calendar" element={<PageSuspense><AcademicCalendarPage /></PageSuspense>} />
           <Route path="academic/exams" element={<PageSuspense><AcademicExamsPage /></PageSuspense>} />
+          <Route path="academic/report-cards" element={<PageSuspense><ReportCardsPage /></PageSuspense>} />
           <Route path="academic/timetable" element={<PageSuspense><AcademicTimetablePage /></PageSuspense>} />
+
+          {/* Standalone Exams & Marks and Report Card Routes */}
+          <Route path="exams" element={<PageSuspense><AcademicExamsPage /></PageSuspense>} />
+          <Route path="report-cards" element={<PageSuspense><ReportCardsPage /></PageSuspense>} />
 
           {/* Attendance Module */}
           <Route path="attendance" element={<Navigate to="attendance/dashboard" replace />} />
@@ -174,6 +180,7 @@ export const AdminRoutes: React.FC = () => {
 
           {/* Other Modules */}
           <Route path="fees" element={<PageSuspense><FeesPage /></PageSuspense>} />
+          <Route path="fees/*" element={<PageSuspense><FeesPage /></PageSuspense>} />
           <Route path="library" element={<PageSuspense><LibraryPage /></PageSuspense>} />
           <Route path="transport" element={<PageSuspense><TransportPage /></PageSuspense>} />
           <Route path="parents" element={<PageSuspense><ParentsPage /></PageSuspense>} />
@@ -182,7 +189,7 @@ export const AdminRoutes: React.FC = () => {
           <Route path="profile" element={<PageSuspense><AdminProfilePage /></PageSuspense>} />
           <Route path="my-profile" element={<Navigate to="profile" replace />} />
 
-          <Route path="*" element={<Navigate to="/admin" replace />} />
+          <Route path="*" element={<Navigate to="dashboard" replace />} />
         </Route>
       </Routes>
     </UserRouteGuard>

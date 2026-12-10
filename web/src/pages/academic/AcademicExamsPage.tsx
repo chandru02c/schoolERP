@@ -28,6 +28,11 @@ import {
   TableContainer,
   Paper,
   Collapse,
+  Tabs,
+  Tab,
+  FormControlLabel,
+  Switch,
+  Divider,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -41,6 +46,8 @@ import {
   Publish as PublishIcon,
   KeyboardArrowDown as ExpandMoreIcon,
   KeyboardArrowRight as ChevronRightIcon,
+  Layers as TermIcon,
+  Grade as GradeIcon,
 } from '@mui/icons-material';
 import { useDispatch, useSelector } from 'react-redux';
 import dayjs from 'dayjs';
@@ -52,6 +59,7 @@ import { AppDispatch, RootState } from '../../redux/store';
 import {
   fetchAcademicYears,
   fetchActiveYear,
+  fetchAcademicTerms,
   fetchAcademicSets,
   fetchAcademicExams,
   fetchExamMarks,
@@ -61,25 +69,70 @@ import {
 } from '../../redux/slices/academicSlice';
 import { fetchClasses } from '../../redux/slices/classSlice';
 import { academicApi } from '../../api/academicApi';
-import { AcademicExam, StudentExamMark } from '../../types/academic';
+import { AcademicExam, AcademicTerm, GradingScaleItem, StudentExamMark, SubjectType } from '../../types/academic';
+
+const DEFAULT_GRADING_SCALE: GradingScaleItem[] = [
+  { grade: 'A+', min_percentage: 90, max_percentage: 100, description: 'Outstanding' },
+  { grade: 'A', min_percentage: 80, max_percentage: 89, description: 'Excellent' },
+  { grade: 'B+', min_percentage: 70, max_percentage: 79, description: 'Very Good' },
+  { grade: 'B', min_percentage: 60, max_percentage: 69, description: 'Good' },
+  { grade: 'C', min_percentage: 50, max_percentage: 59, description: 'Average' },
+  { grade: 'D', min_percentage: 35, max_percentage: 49, description: 'Pass' },
+];
+
+function computeGradeFromScale(score: number, max: number, scale?: GradingScaleItem[] | null): string {
+  const pct = max > 0 ? (score / max) * 100 : 0;
+  if (Array.isArray(scale) && scale.length > 0) {
+    const sorted = [...scale].sort((a, b) => Number(b.min_percentage) - Number(a.min_percentage));
+    for (const item of sorted) {
+      if (pct >= Number(item.min_percentage)) return item.grade;
+    }
+    return sorted[sorted.length - 1]?.grade || 'F';
+  }
+  if (pct >= 90) return 'A+';
+  if (pct >= 80) return 'A';
+  if (pct >= 70) return 'B+';
+  if (pct >= 60) return 'B';
+  if (pct >= 50) return 'C';
+  if (pct >= 35) return 'D';
+  return 'F';
+}
 
 export const AcademicExamsPage: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
-  const { years, activeYear, sets, exams, currentExamMarks, selectedYearId, loading } = useSelector(
+  const { years, activeYear, terms, sets, exams, currentExamMarks, selectedYearId, loading } = useSelector(
     (state: RootState) => state.academic
   );
   const { list: classList } = useSelector((state: RootState) => state.class);
 
+  const [activeTab, setActiveTab] = useState<number>(0);
   const [selectedSetId, setSelectedSetId] = useState<number>(0);
+  const [selectedTermFilterId, setSelectedTermFilterId] = useState<number>(0);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [marksDialogOpen, setMarksDialogOpen] = useState(false);
   const [selectedExam, setSelectedExam] = useState<AcademicExam | null>(null);
 
   const [marksSheet, setMarksSheet] = useState<StudentExamMark[]>([]);
 
+  // Term Master Dialog state
+  const [termDialogOpen, setTermDialogOpen] = useState(false);
+  const [editingTerm, setEditingTerm] = useState<AcademicTerm | null>(null);
+  const [termForm, setTermForm] = useState({
+    term_name: '',
+    term_code: '',
+    display_order: 1,
+    start_date: '',
+    end_date: '',
+    description: '',
+    is_active: true,
+  });
+
   // Create Exam form state
   const [examType, setExamType] = useState<'UNIT_TEST' | 'MID_TERM' | 'FINAL_EXAM' | 'CUSTOM'>('MID_TERM');
   const [examName, setExamName] = useState<string>('Mid Term Examination');
+  const [selectedTermId, setSelectedTermId] = useState<number | ''>('');
+  const [enableGrading, setEnableGrading] = useState<boolean>(false);
+  const [gradingScale, setGradingScale] = useState<GradingScaleItem[]>(DEFAULT_GRADING_SCALE);
   const [selectedClassId, setSelectedClassId] = useState<number>(0);
   const [globalExamDate, setGlobalExamDate] = useState<string>(dayjs().format('YYYY-MM-DD'));
   const [defaultMaxMarks, setDefaultMaxMarks] = useState<number>(100);
@@ -89,6 +142,7 @@ export const AcademicExamsPage: React.FC = () => {
     set_name?: string;
     subject_name: string;
     subject_code?: string;
+    subject_type: SubjectType;
     teacher_id?: number;
     teacher_name?: string;
     max_marks: number;
@@ -128,6 +182,11 @@ export const AcademicExamsPage: React.FC = () => {
           exam_name: ex.exam_name,
           exam_type: ex.exam_type,
           exam_date: ex.exam_date,
+          term_id: ex.term_id,
+          term_name: ex.term_name,
+          enable_grading: !!ex.enable_grading,
+          grading_scale: ex.grading_scale,
+          is_published: !!ex.is_published || ex.status === 'PUBLISHED',
           academic_set_id: ex.academic_set_id,
           set_name: ex.set_name,
           class_name: ex.class_name,
@@ -168,10 +227,105 @@ export const AcademicExamsPage: React.FC = () => {
 
   useEffect(() => {
     if (currentYearId) {
+      dispatch(fetchAcademicTerms({ academicYearId: currentYearId }));
       dispatch(fetchAcademicSets({ academicYearId: currentYearId }));
-      dispatch(fetchAcademicExams({ academicYearId: currentYearId, academicSetId: selectedSetId || undefined }));
+      dispatch(fetchAcademicExams({
+        academicYearId: currentYearId,
+        academicSetId: selectedSetId || undefined,
+        termId: selectedTermFilterId || undefined,
+      }));
     }
-  }, [dispatch, currentYearId, selectedSetId]);
+  }, [dispatch, currentYearId, selectedSetId, selectedTermFilterId]);
+
+  const activeTerms = useMemo(() => terms.filter((t) => t.is_active && t.status === 'ACTIVE'), [terms]);
+
+  // Term Master Handlers
+  const handleOpenCreateTerm = () => {
+    setEditingTerm(null);
+    setTermForm({
+      term_name: '',
+      term_code: '',
+      display_order: terms.length + 1,
+      start_date: '',
+      end_date: '',
+      description: '',
+      is_active: true,
+    });
+    setTermDialogOpen(true);
+  };
+
+  const handleOpenEditTerm = (term: AcademicTerm) => {
+    setEditingTerm(term);
+    setTermForm({
+      term_name: term.term_name,
+      term_code: term.term_code || '',
+      display_order: term.display_order || 1,
+      start_date: term.start_date ? String(term.start_date).split('T')[0] : '',
+      end_date: term.end_date ? String(term.end_date).split('T')[0] : '',
+      description: term.description || '',
+      is_active: term.is_active,
+    });
+    setTermDialogOpen(true);
+  };
+
+  const handleSaveTerm = async () => {
+    if (!currentYearId) {
+      toast.error('Please select an Academic Year first.');
+      return;
+    }
+    if (!termForm.term_name.trim()) {
+      toast.error('Term Name is required.');
+      return;
+    }
+    try {
+      if (editingTerm) {
+        const res = await academicApi.updateTerm({
+          term_id: editingTerm.term_id,
+          ...termForm,
+          term_name: termForm.term_name.trim(),
+        });
+        if (!res.success) throw new Error(res.message);
+        toast.success('Term updated successfully');
+      } else {
+        const res = await academicApi.createTerm({
+          academic_year_id: currentYearId,
+          ...termForm,
+          term_name: termForm.term_name.trim(),
+        });
+        if (!res.success) throw new Error(res.message);
+        toast.success('Term created successfully');
+      }
+      setTermDialogOpen(false);
+      dispatch(fetchAcademicTerms({ academicYearId: currentYearId }));
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to save term');
+    }
+  };
+
+  const handleToggleTermStatus = async (term: AcademicTerm) => {
+    try {
+      const res = await academicApi.toggleTermStatus(term.term_id, !term.is_active);
+      if (res.success) {
+        toast.success(res.message || 'Term status updated');
+        dispatch(fetchAcademicTerms({ academicYearId: currentYearId }));
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to update term status');
+    }
+  };
+
+  const handleDeleteTerm = async (termId: number) => {
+    if (!window.confirm('Are you sure you want to delete this term?')) return;
+    try {
+      const res = await academicApi.deleteTerm(termId);
+      if (res.success) {
+        toast.success('Term deleted');
+        dispatch(fetchAcademicTerms({ academicYearId: currentYearId }));
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to delete term');
+    }
+  };
 
   const loadSubjectsForClass = async (classId: number, yearId: number, maxM: number, passM: number, eDate: string) => {
     if (!classId) {
@@ -188,6 +342,7 @@ export const AcademicExamsPage: React.FC = () => {
             set_name: s.set_name,
             subject_name: s.subject_name,
             subject_code: s.subject_code,
+            subject_type: (s.subject_type === 'CO_SCHOLASTIC' ? 'CO_SCHOLASTIC' : 'MAIN') as SubjectType,
             teacher_id: s.teacher_id,
             teacher_name: s.teacher_name,
             max_marks: maxM,
@@ -209,8 +364,11 @@ export const AcademicExamsPage: React.FC = () => {
   const handleOpenCreate = () => {
     const initialClassId = classList[0]?.class_id || 0;
     setSelectedClassId(initialClassId);
+    setSelectedTermId(activeTerms[0]?.term_id || '');
     setExamType('MID_TERM');
     setExamName('Mid Term Examination');
+    setEnableGrading(false);
+    setGradingScale(DEFAULT_GRADING_SCALE);
     setGlobalExamDate(dayjs().format('YYYY-MM-DD'));
     setDefaultMaxMarks(100);
     setDefaultPassingMarks(35);
@@ -274,6 +432,7 @@ export const AcademicExamsPage: React.FC = () => {
       {
         subject_name: '',
         subject_code: '',
+        subject_type: 'MAIN',
         max_marks: defaultMaxMarks,
         passing_marks: defaultPassingMarks,
         exam_date: globalExamDate,
@@ -317,14 +476,18 @@ export const AcademicExamsPage: React.FC = () => {
       await dispatch(
         createAcademicExam({
           academic_year_id: currentYearId,
+          term_id: selectedTermId ? Number(selectedTermId) : null,
           class_id: selectedClassId,
           exam_name: examName.trim(),
           exam_type: examType,
           exam_date: globalExamDate,
+          enable_grading: enableGrading,
+          grading_scale: enableGrading ? gradingScale.filter((g) => g.grade.trim() !== '') : undefined,
           subjects: configuredSubjects.map((s) => ({
             academic_set_id: s.academic_set_id,
             subject_name: s.subject_name.trim(),
             subject_code: s.subject_code?.trim(),
+            subject_type: s.subject_type || 'MAIN',
             teacher_id: s.teacher_id,
             max_marks: Number(s.max_marks),
             passing_marks: Number(s.passing_marks),
@@ -334,18 +497,26 @@ export const AcademicExamsPage: React.FC = () => {
       ).unwrap();
 
       setCreateDialogOpen(false);
-      dispatch(fetchAcademicExams({ academicYearId: currentYearId, academicSetId: selectedSetId || undefined }));
+      dispatch(fetchAcademicExams({
+        academicYearId: currentYearId,
+        academicSetId: selectedSetId || undefined,
+        termId: selectedTermFilterId || undefined,
+      }));
     } catch (err: any) {
       // error is handled by thunk toast
     }
   };
 
-  const handlePublishExam = async (examId: number) => {
+  const handlePublishExam = async (examId: number, publishAll = false, academicSetId?: number, examNameStr?: string) => {
     try {
-      const res = await academicApi.publishExamMarks(examId);
+      const res = await academicApi.publishExamMarks(examId, publishAll, academicSetId, examNameStr);
       if (res.success) {
         toast.success(res.message || 'Exam marks published successfully');
-        dispatch(fetchAcademicExams({ academicYearId: currentYearId, academicSetId: selectedSetId || undefined }));
+        dispatch(fetchAcademicExams({
+          academicYearId: currentYearId,
+          academicSetId: selectedSetId || undefined,
+          termId: selectedTermFilterId || undefined,
+        }));
       }
     } catch (err: any) {
       toast.error(err.message || 'Failed to publish exam marks');
@@ -355,6 +526,9 @@ export const AcademicExamsPage: React.FC = () => {
   const handleOpenMarksEntry = async (exam: AcademicExam) => {
     setSelectedExam(exam);
     const res = await dispatch(fetchExamMarks(exam.exam_id)).unwrap();
+    if (res?.exam) {
+      setSelectedExam((prev) => ({ ...(prev || exam), ...res.exam }));
+    }
     if (res?.students) {
       setMarksSheet(
         res.students.map((st: any) => ({
@@ -377,14 +551,7 @@ export const AcademicExamsPage: React.FC = () => {
           if (field === 'scored_marks') {
             const num = Number(value) || 0;
             const max = selectedExam?.max_marks || 100;
-            const pct = (num / max) * 100;
-            if (pct >= 90) updated.grade = 'A+';
-            else if (pct >= 80) updated.grade = 'A';
-            else if (pct >= 70) updated.grade = 'B+';
-            else if (pct >= 60) updated.grade = 'B';
-            else if (pct >= 50) updated.grade = 'C';
-            else if (pct >= 35) updated.grade = 'D';
-            else updated.grade = 'F';
+            updated.grade = computeGradeFromScale(num, max, selectedExam?.grading_scale);
           }
           if (field === 'is_absent' && value === true) {
             updated.scored_marks = 0;
@@ -432,8 +599,10 @@ export const AcademicExamsPage: React.FC = () => {
 
   const getStatusChip = (status: string) => {
     switch (status) {
+      case 'PUBLISHED':
+        return <Chip label="Published" color="success" size="small" />;
       case 'EVALUATED':
-        return <Chip label="Evaluated" color="success" size="small" />;
+        return <Chip label="Evaluated" color="info" size="small" />;
       case 'COMPLETED':
         return <Chip label="Completed" color="info" size="small" />;
       case 'CANCELLED':
@@ -557,24 +726,44 @@ export const AcademicExamsPage: React.FC = () => {
   return (
     <Box sx={{ p: { xs: 2, md: 3 } }}>
       {/* Header */}
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 2 }}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>
-            Academic Examinations & Grading
+            Academic Examinations, Terms & Grading
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Schedule exams, record marks in spreadsheets, and compute analytics and student grades.
+            Manage academic terms, schedule exams with grading & subject types, record marks, and publish results.
           </Typography>
         </Box>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate}>
-          Schedule Exam
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1.5 }}>
+          {activeTab === 1 ? (
+            <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreateTerm}>
+              Create Term
+            </Button>
+          ) : (
+            <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate}>
+              Schedule Exam
+            </Button>
+          )}
+        </Box>
       </Box>
+
+      {/* Module Tabs: Exams & Marks vs Term Master */}
+      <Paper elevation={0} sx={{ mb: 3, borderRadius: 2.5, border: '1px solid #E2E8F0' }}>
+        <Tabs
+          value={activeTab}
+          onChange={(_, val) => setActiveTab(val)}
+          sx={{ px: 2 }}
+        >
+          <Tab icon={<ExamIcon fontSize="small" />} iconPosition="start" label={`Examinations (${groupedExams.length})`} sx={{ fontWeight: 700, textTransform: 'none' }} />
+          <Tab icon={<TermIcon fontSize="small" />} iconPosition="start" label={`Term Master (${terms.length})`} sx={{ fontWeight: 700, textTransform: 'none' }} />
+        </Tabs>
+      </Paper>
 
       {/* Filter Bar */}
       <AppCard sx={{ mb: 3 }}>
         <Grid container spacing={2}>
-          <Grid item xs={12} sm={6}>
+          <Grid item xs={12} sm={activeTab === 0 ? 4 : 12}>
             <TextField
               select
               fullWidth
@@ -590,27 +779,127 @@ export const AcademicExamsPage: React.FC = () => {
               ))}
             </TextField>
           </Grid>
-          <Grid item xs={12} sm={6}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="Select Class & Section"
-              value={selectedSetId}
-              onChange={(e) => setSelectedSetId(Number(e.target.value))}
-            >
-              <MenuItem value={0}>All Classes & Sets ({sets.length})</MenuItem>
-              {sets.map((s) => (
-                <MenuItem key={s.academic_set_id} value={s.academic_set_id}>
-                  {s.set_name}
-                </MenuItem>
-              ))}
-            </TextField>
-          </Grid>
+          {activeTab === 0 && (
+            <>
+              <Grid item xs={12} sm={4}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Select Term"
+                  value={selectedTermFilterId}
+                  onChange={(e) => setSelectedTermFilterId(Number(e.target.value))}
+                >
+                  <MenuItem value={0}>All Terms ({terms.length})</MenuItem>
+                  {terms.map((t) => (
+                    <MenuItem key={t.term_id} value={t.term_id}>
+                      {t.term_name} {!t.is_active ? '(Inactive)' : ''}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              <Grid item xs={12} sm={4}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Select Class & Section"
+                  value={selectedSetId}
+                  onChange={(e) => setSelectedSetId(Number(e.target.value))}
+                >
+                  <MenuItem value={0}>All Classes & Sets ({sets.length})</MenuItem>
+                  {sets.map((s) => (
+                    <MenuItem key={s.academic_set_id} value={s.academic_set_id}>
+                      {s.set_name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+            </>
+          )}
         </Grid>
       </AppCard>
 
-      {/* Exams Directory */}
+      {activeTab === 1 ? (
+        <AppCard
+          title={`Term Master (${terms.length})`}
+          headerAction={
+            <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreateTerm}>
+              Create Term
+            </Button>
+          }
+        >
+          {terms.length === 0 ? (
+            <Box py={5} textAlign="center">
+              <Typography variant="body1" fontWeight={600} color="text.secondary">
+                No terms configured for this Academic Year
+              </Typography>
+              <Typography variant="caption" color="text.disabled">
+                Click 'Create Term' to add Term 1, Term 2, etc.
+              </Typography>
+            </Box>
+          ) : (
+            <TableContainer>
+              <Table size="small">
+                <TableHead sx={{ bgcolor: '#F8FAFC' }}>
+                  <TableRow>
+                    <TableCell sx={{ fontWeight: 700 }}>Order</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Term Name</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Code</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Date Range</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Exams</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
+                    <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {terms.map((t) => (
+                    <TableRow key={t.term_id} hover>
+                      <TableCell>{t.display_order || 1}</TableCell>
+                      <TableCell>
+                        <Typography variant="body2" fontWeight={700}>{t.term_name}</Typography>
+                        {t.description && (
+                          <Typography variant="caption" color="text.secondary">{t.description}</Typography>
+                        )}
+                      </TableCell>
+                      <TableCell>{t.term_code || '—'}</TableCell>
+                      <TableCell>
+                        {t.start_date ? dayjs(t.start_date).format('DD MMM YYYY') : '—'}
+                        {t.end_date ? ` to ${dayjs(t.end_date).format('DD MMM YYYY')}` : ''}
+                      </TableCell>
+                      <TableCell>
+                        <Chip label={`${t.exams_count || 0} Exams`} size="small" variant="outlined" />
+                      </TableCell>
+                      <TableCell>
+                        <Chip
+                          label={t.is_active ? 'Active' : 'Inactive'}
+                          size="small"
+                          color={t.is_active ? 'success' : 'default'}
+                          onClick={() => handleToggleTermStatus(t)}
+                          sx={{ cursor: 'pointer', fontWeight: 700 }}
+                        />
+                      </TableCell>
+                      <TableCell align="right">
+                        <Tooltip title="Edit Term">
+                          <IconButton size="small" color="primary" onClick={() => handleOpenEditTerm(t)}>
+                            <EditIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="Delete Term">
+                          <IconButton size="small" color="error" onClick={() => handleDeleteTerm(t.term_id)}>
+                            <DeleteIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
+        </AppCard>
+      ) : (
+      /* Exams Directory */
       <AppCard title={`Scheduled & Completed Examinations (${groupedExams.length})`}>
         {groupedExams.length === 0 && !loading ? (
           <Box py={5} textAlign="center">
@@ -658,9 +947,19 @@ export const AcademicExamsPage: React.FC = () => {
                           <Typography variant="body2" sx={{ fontWeight: 700, color: '#0F172A' }}>
                             {exam.exam_name}
                           </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            {exam.exam_type}
-                          </Typography>
+                          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.4 }}>
+                            <Typography variant="caption" color="text.secondary">
+                              {exam.exam_type}
+                            </Typography>
+                            {exam.term_name && (
+                              <Chip label={exam.term_name} size="small" sx={{ height: 18, fontSize: '0.68rem', bgcolor: '#E0F2FE', color: '#0369A1', fontWeight: 700 }} />
+                            )}
+                            <Chip
+                              label={exam.enable_grading ? 'Grading Enabled' : 'Marks Only'}
+                              size="small"
+                              sx={{ height: 18, fontSize: '0.68rem', bgcolor: exam.enable_grading ? '#F3E8FF' : '#F1F5F9', color: exam.enable_grading ? '#7E22CE' : '#475569', fontWeight: 700 }}
+                            />
+                          </Box>
                         </TableCell>
                         <TableCell>
                           <Chip label={exam.set_name} size="small" variant="outlined" color="primary" />
@@ -679,15 +978,15 @@ export const AcademicExamsPage: React.FC = () => {
                         <TableCell sx={{ textAlign: 'right' }}>
                           <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }} onClick={(e) => e.stopPropagation()}>
                             {exam.status !== 'PUBLISHED' && (
-                              <Tooltip title="Publish Results">
+                              <Tooltip title="Publish Exam Results to Parents & Students">
                                 <Button
                                   size="small"
                                   variant="outlined"
                                   color="success"
                                   startIcon={<PublishIcon />}
-                                  onClick={() => handlePublishExam(exam.exam_id)}
+                                  onClick={() => handlePublishExam(exam.exam_id, true, exam.academic_set_id, exam.exam_name)}
                                 >
-                                  Publish
+                                  Publish Exam
                                 </Button>
                               </Tooltip>
                             )}
@@ -712,6 +1011,7 @@ export const AcademicExamsPage: React.FC = () => {
                                 <TableHead sx={{ bgcolor: '#EDF2F7' }}>
                                   <TableRow>
                                     <TableCell sx={{ fontWeight: 700 }}>Subject Name</TableCell>
+                                    <TableCell sx={{ fontWeight: 700 }}>Subject Type</TableCell>
                                     <TableCell sx={{ fontWeight: 700 }}>Teacher</TableCell>
                                     <TableCell sx={{ fontWeight: 700 }}>Exam Date</TableCell>
                                     <TableCell sx={{ fontWeight: 700 }}>Max / Pass</TableCell>
@@ -723,6 +1023,15 @@ export const AcademicExamsPage: React.FC = () => {
                                   {exam.subjects.map((sub: any) => (
                                     <TableRow key={sub.exam_id} hover>
                                       <TableCell sx={{ fontWeight: 600 }}>{sub.subject_name}</TableCell>
+                                      <TableCell>
+                                        <Chip
+                                          label={sub.subject_type === 'CO_SCHOLASTIC' ? 'Co-Scholastic' : 'Main Subject'}
+                                          size="small"
+                                          color={sub.subject_type === 'CO_SCHOLASTIC' ? 'secondary' : 'primary'}
+                                          variant="outlined"
+                                          sx={{ fontWeight: 600, fontSize: '0.7rem' }}
+                                        />
+                                      </TableCell>
                                       <TableCell>{sub.teacher_name || 'Staff'}</TableCell>
                                       <TableCell>{dayjs(sub.exam_date).isValid() ? dayjs(sub.exam_date).format('DD MMM YYYY') : sub.exam_date}</TableCell>
                                       <TableCell>{sub.max_marks} / {sub.passing_marks}</TableCell>
@@ -758,6 +1067,91 @@ export const AcademicExamsPage: React.FC = () => {
           </TableContainer>
         )}
       </AppCard>
+      )}
+
+      {/* Term Master Create/Edit Dialog */}
+      <Dialog open={termDialogOpen} onClose={() => setTermDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>{editingTerm ? 'Edit Academic Term' : 'Create Academic Term'}</DialogTitle>
+        <DialogContent dividers>
+          <Grid container spacing={2} sx={{ pt: 0.5 }}>
+            <Grid item xs={12} sm={8}>
+              <TextField
+                label="Term Name"
+                fullWidth
+                required
+                placeholder="e.g. Term 1, Term 2"
+                value={termForm.term_name}
+                onChange={(e) => setTermForm((p) => ({ ...p, term_name: e.target.value }))}
+              />
+            </Grid>
+            <Grid item xs={12} sm={4}>
+              <TextField
+                label="Term Code"
+                fullWidth
+                placeholder="e.g. T1"
+                value={termForm.term_code}
+                onChange={(e) => setTermForm((p) => ({ ...p, term_code: e.target.value }))}
+              />
+            </Grid>
+            <Grid item xs={12} sm={4}>
+              <TextField
+                label="Display Order"
+                type="number"
+                fullWidth
+                value={termForm.display_order}
+                onChange={(e) => setTermForm((p) => ({ ...p, display_order: Number(e.target.value) || 1 }))}
+              />
+            </Grid>
+            <Grid item xs={12} sm={4}>
+              <TextField
+                label="Start Date"
+                type="date"
+                fullWidth
+                InputLabelProps={{ shrink: true }}
+                value={termForm.start_date}
+                onChange={(e) => setTermForm((p) => ({ ...p, start_date: e.target.value }))}
+              />
+            </Grid>
+            <Grid item xs={12} sm={4}>
+              <TextField
+                label="End Date"
+                type="date"
+                fullWidth
+                InputLabelProps={{ shrink: true }}
+                value={termForm.end_date}
+                onChange={(e) => setTermForm((p) => ({ ...p, end_date: e.target.value }))}
+              />
+            </Grid>
+            <Grid item xs={12}>
+              <TextField
+                label="Description"
+                fullWidth
+                multiline
+                rows={2}
+                value={termForm.description}
+                onChange={(e) => setTermForm((p) => ({ ...p, description: e.target.value }))}
+              />
+            </Grid>
+            <Grid item xs={12}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={termForm.is_active}
+                    onChange={(e) => setTermForm((p) => ({ ...p, is_active: e.target.checked }))}
+                  />
+                }
+                label="Active Term"
+              />
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={() => setTermDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={handleSaveTerm}>
+            {editingTerm ? 'Update Term' : 'Create Term'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Schedule / Create Exam Dialog */}
       <Dialog open={createDialogOpen} onClose={() => setCreateDialogOpen(false)} maxWidth="md" fullWidth>
@@ -765,6 +1159,23 @@ export const AcademicExamsPage: React.FC = () => {
         <DialogContent dividers>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 1 }}>
             <Grid container spacing={2}>
+              <Grid item xs={12} sm={6}>
+                <TextField
+                  select
+                  label="Select Term"
+                  fullWidth
+                  value={selectedTermId}
+                  onChange={(e) => setSelectedTermId(e.target.value === '' ? '' : Number(e.target.value))}
+                  helperText={activeTerms.length === 0 ? 'Create a Term in Term Master tab to group exams' : undefined}
+                >
+                  <MenuItem value="">No Term (General)</MenuItem>
+                  {activeTerms.map((t) => (
+                    <MenuItem key={t.term_id} value={t.term_id}>
+                      {t.term_name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
               <Grid item xs={12} sm={6}>
                 <TextField
                   select
@@ -821,6 +1232,88 @@ export const AcademicExamsPage: React.FC = () => {
                   }}
                 />
               </Grid>
+              <Grid item xs={12}>
+                <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: '#F8FAFC' }}>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={enableGrading}
+                        onChange={(e) => setEnableGrading(e.target.checked)}
+                      />
+                    }
+                    label={
+                      <Box>
+                        <Typography variant="body2" fontWeight={700}>
+                          Enable Grading (Yes / No)
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          When enabled, teachers can enter both Marks and Grades using your grade definitions. When disabled, marks-only flow applies.
+                        </Typography>
+                      </Box>
+                    }
+                  />
+                  {enableGrading && (
+                    <Box sx={{ mt: 2 }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+                        <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ textTransform: 'uppercase' }}>
+                          Grade Definitions ({gradingScale.length})
+                        </Typography>
+                        <Button
+                          size="small"
+                          startIcon={<AddIcon />}
+                          onClick={() => setGradingScale((prev) => [...prev, { grade: '', min_percentage: 0, max_percentage: 100 }])}
+                        >
+                          Add Grade
+                        </Button>
+                      </Box>
+                      <Grid container spacing={1}>
+                        {gradingScale.map((g, idx) => (
+                          <Grid item xs={12} sm={6} md={4} key={idx}>
+                            <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center', p: 1, bgcolor: '#fff', borderRadius: 1.5, border: '1px solid #E2E8F0' }}>
+                              <TextField
+                                size="small"
+                                label="Grade"
+                                value={g.grade}
+                                onChange={(e) =>
+                                  setGradingScale((prev) => prev.map((it, i) => (i === idx ? { ...it, grade: e.target.value } : it)))
+                                }
+                                sx={{ width: 70 }}
+                              />
+                              <TextField
+                                size="small"
+                                label="Min %"
+                                type="number"
+                                value={g.min_percentage}
+                                onChange={(e) =>
+                                  setGradingScale((prev) => prev.map((it, i) => (i === idx ? { ...it, min_percentage: Number(e.target.value) } : it)))
+                                }
+                                sx={{ width: 70 }}
+                              />
+                              <TextField
+                                size="small"
+                                label="Max %"
+                                type="number"
+                                value={g.max_percentage}
+                                onChange={(e) =>
+                                  setGradingScale((prev) => prev.map((it, i) => (i === idx ? { ...it, max_percentage: Number(e.target.value) } : it)))
+                                }
+                                sx={{ width: 70 }}
+                              />
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => setGradingScale((prev) => prev.filter((_, i) => i !== idx))}
+                              >
+                                <DeleteIcon fontSize="small" />
+                              </IconButton>
+                            </Box>
+                          </Grid>
+                        ))}
+                      </Grid>
+                    </Box>
+                  )}
+                </Paper>
+              </Grid>
             </Grid>
 
             {/* Configured Subjects Section */}
@@ -849,10 +1342,11 @@ export const AcademicExamsPage: React.FC = () => {
                   <TableHead>
                     <TableRow sx={{ bgcolor: 'action.hover' }}>
                       <TableCell sx={{ fontWeight: 700 }}>Subject</TableCell>
+                      <TableCell sx={{ fontWeight: 700, width: 155 }}>Subject Type</TableCell>
                       <TableCell sx={{ fontWeight: 700 }}>Section / Teacher</TableCell>
-                      <TableCell sx={{ fontWeight: 700, width: 110 }}>Max Marks</TableCell>
-                      <TableCell sx={{ fontWeight: 700, width: 110 }}>Pass Marks</TableCell>
-                      <TableCell sx={{ fontWeight: 700, width: 140 }}>Date</TableCell>
+                      <TableCell sx={{ fontWeight: 700, width: 100 }}>Max Marks</TableCell>
+                      <TableCell sx={{ fontWeight: 700, width: 100 }}>Pass Marks</TableCell>
+                      <TableCell sx={{ fontWeight: 700, width: 135 }}>Date</TableCell>
                       <TableCell align="right" sx={{ width: 50 }}></TableCell>
                     </TableRow>
                   </TableHead>
@@ -867,6 +1361,18 @@ export const AcademicExamsPage: React.FC = () => {
                             onChange={(e) => handleSubjectFieldChange(idx, 'subject_name', e.target.value)}
                             placeholder="Subject Name"
                           />
+                        </TableCell>
+                        <TableCell>
+                          <TextField
+                            select
+                            size="small"
+                            fullWidth
+                            value={sub.subject_type || 'MAIN'}
+                            onChange={(e) => handleSubjectFieldChange(idx, 'subject_type', e.target.value)}
+                          >
+                            <MenuItem value="MAIN">Main Subject</MenuItem>
+                            <MenuItem value="CO_SCHOLASTIC">Co-Scholastic</MenuItem>
+                          </TextField>
                         </TableCell>
                         <TableCell>
                           <Typography variant="caption" color="text.secondary" display="block">
@@ -948,14 +1454,16 @@ export const AcademicExamsPage: React.FC = () => {
                 <TableCell>Student Name</TableCell>
                 <TableCell align="center">Absent</TableCell>
                 <TableCell align="center" sx={{ width: 130 }}>Scored Marks</TableCell>
-                <TableCell align="center" sx={{ width: 90 }}>Grade</TableCell>
+                {selectedExam?.enable_grading && (
+                  <TableCell align="center" sx={{ width: 120 }}>Grade</TableCell>
+                )}
                 <TableCell>Remarks</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {marksSheet.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                  <TableCell colSpan={selectedExam?.enable_grading ? 6 : 5} align="center" sx={{ py: 3, color: 'text.secondary' }}>
                     No enrolled students found in this class set.
                   </TableCell>
                 </TableRow>
@@ -980,13 +1488,29 @@ export const AcademicExamsPage: React.FC = () => {
                         inputProps={{ min: 0, max: selectedExam?.max_marks || 100, step: 0.5, style: { textAlign: 'center', fontWeight: 600 } }}
                       />
                     </TableCell>
-                    <TableCell align="center">
-                      <Chip
-                        label={st.grade || '-'}
-                        size="small"
-                        color={st.grade === 'AB' ? 'default' : st.grade === 'F' ? 'error' : 'success'}
-                      />
-                    </TableCell>
+                    {selectedExam?.enable_grading && (
+                      <TableCell align="center">
+                        <TextField
+                          select
+                          size="small"
+                          disabled={st.is_absent}
+                          value={st.is_absent ? 'AB' : (st.grade || '')}
+                          onChange={(e) => handleMarkChange(st.student_id, 'grade', e.target.value)}
+                          sx={{ minWidth: 90 }}
+                        >
+                          {(selectedExam?.grading_scale && selectedExam.grading_scale.length > 0
+                            ? selectedExam.grading_scale
+                            : DEFAULT_GRADING_SCALE
+                          ).map((g) => (
+                            <MenuItem key={g.grade} value={g.grade}>
+                              {g.grade}
+                            </MenuItem>
+                          ))}
+                          <MenuItem value="F">F</MenuItem>
+                          <MenuItem value="AB">AB</MenuItem>
+                        </TextField>
+                      </TableCell>
+                    )}
                     <TableCell>
                       <TextField
                         size="small"

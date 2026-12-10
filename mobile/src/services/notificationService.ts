@@ -290,6 +290,9 @@ export const notificationService = {
     if (rawType.includes('ATTEND') || rawType.includes('ABSENT')) {
       uiCategory = 'ATTENDANCE';
       uiType = 'attendance';
+    } else if (rawType.includes('REPORT_CARD')) {
+      uiCategory = 'ACADEMIC';
+      uiType = 'result';
     } else if (rawType.includes('MARK') || rawType.includes('EXAM') || rawType.includes('RESULT')) {
       uiCategory = 'ACADEMIC';
       uiType = 'result';
@@ -319,6 +322,7 @@ export const notificationService = {
     let link = item.link || item.metadata?.screen || item.metadata?.link;
     if (!link) {
       if (uiType === 'attendance') link = 'ParentAttendance';
+      else if (rawType.includes('REPORT_CARD')) link = 'ParentReportCards';
       else if (uiType === 'result') link = 'ParentResults';
       else if (uiType === 'assignment') link = 'ParentAssignments';
       else if (uiType === 'event') link = 'ParentEvents';
@@ -504,8 +508,12 @@ export const notificationService = {
       return isTeacher ? 'TeacherLeave' : 'ParentLeave';
     }
 
+    if (notifType.includes('REPORT_CARD')) {
+      return isTeacher ? 'TeacherResults' : 'ParentReportCards';
+    }
+
     if (notifType.includes('MARK') || notifType.includes('EXAM') || notifType.includes('RESULT')) {
-      return isTeacher ? 'TeacherMarks' : 'ParentMarks';
+      return isTeacher ? 'TeacherResults' : 'ParentResults';
     }
 
     if (notifType.includes('EVENT') || notifType.includes('CALENDAR')) {

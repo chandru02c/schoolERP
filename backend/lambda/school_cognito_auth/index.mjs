@@ -198,7 +198,11 @@ export const handler = async (event) => {
                     `SELECT org_id, org_code, organization_name, organization_type, contact_person, 
                             email, phone_number, alternate_phone, website, address_line_1, address_line_2, 
                             city, state, country, postal_code, timezone, currency, date_format, 
-                            academic_year_start_month, logo_url, status, is_active 
+                            academic_year_start_month,
+                            COALESCE(NULLIF(organization_logo_url, ''), logo_url) AS logo_url,
+                            COALESCE(NULLIF(organization_logo_url, ''), logo_url) AS organization_logo_url,
+                            school_image_url, affiliation_name, affiliation_number,
+                            status, is_active 
                      FROM school.organization 
                      WHERE org_id = $1 AND is_deleted = FALSE 
                      LIMIT 1`,
@@ -217,7 +221,11 @@ export const handler = async (event) => {
             org_code: String(orgRecord.org_code || `ORG${resolvedOrgId}`),
             organization_name: String(orgRecord.organization_name || orgRecord.org_name || 'Springdale International Academy'),
             organization_type: String(orgRecord.organization_type || 'School'),
-            logo_url: orgRecord.logo_url || null,
+            logo_url: orgRecord.organization_logo_url || orgRecord.logo_url || null,
+            organization_logo_url: orgRecord.organization_logo_url || orgRecord.logo_url || null,
+            school_image_url: orgRecord.school_image_url || null,
+            affiliation_name: orgRecord.affiliation_name || null,
+            affiliation_number: orgRecord.affiliation_number || null,
             status: String(orgRecord.status || 'ACTIVE'),
             contact_person: orgRecord.contact_person || null,
             email: orgRecord.email || null,

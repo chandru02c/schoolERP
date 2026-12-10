@@ -88,17 +88,33 @@ export const handler = async (event) => {
 
     try {
         // Fetch organization details for tenant
-        let orgDetails = { organization_name: 'School ERP', org_code: `ORG-${orgId}`, logo_url: '' };
+        let orgDetails = {
+            organization_name: 'School ERP',
+            org_code: `ORG-${orgId}`,
+            logo_url: '',
+            organization_logo_url: '',
+            school_image_url: '',
+            affiliation_name: '',
+            affiliation_number: ''
+        };
         try {
             const orgRows = await dbExecute(
-                `SELECT organization_name, org_code, logo_url FROM school.organization WHERE org_id = $1 LIMIT 1;`,
+                `SELECT organization_name, org_code,
+                        COALESCE(NULLIF(organization_logo_url, ''), logo_url) AS logo_url,
+                        COALESCE(NULLIF(organization_logo_url, ''), logo_url) AS organization_logo_url,
+                        school_image_url, affiliation_name, affiliation_number
+                 FROM school.organization WHERE org_id = $1 LIMIT 1;`,
                 [orgId]
             );
             if (orgRows && orgRows.length > 0) {
                 orgDetails = {
                     organization_name: orgRows[0].organization_name || orgDetails.organization_name,
                     org_code: orgRows[0].org_code || orgDetails.org_code,
-                    logo_url: orgRows[0].logo_url || ''
+                    logo_url: orgRows[0].logo_url || '',
+                    organization_logo_url: orgRows[0].organization_logo_url || '',
+                    school_image_url: orgRows[0].school_image_url || '',
+                    affiliation_name: orgRows[0].affiliation_name || '',
+                    affiliation_number: orgRows[0].affiliation_number || ''
                 };
             }
         } catch (orgErr) {
@@ -211,6 +227,11 @@ export const handler = async (event) => {
                         organization_name: orgDetails.organization_name,
                         org_name: orgDetails.organization_name,
                         org_code: orgDetails.org_code,
+                        logo_url: orgDetails.logo_url,
+                        organization_logo_url: orgDetails.organization_logo_url,
+                        school_image_url: orgDetails.school_image_url,
+                        affiliation_name: orgDetails.affiliation_name,
+                        affiliation_number: orgDetails.affiliation_number,
                         status: 'Active'
                     });
                 }
@@ -297,6 +318,11 @@ export const handler = async (event) => {
                 organization_name: orgDetails.organization_name,
                 org_name: orgDetails.organization_name,
                 org_code: orgDetails.org_code,
+                logo_url: orgDetails.logo_url,
+                organization_logo_url: orgDetails.organization_logo_url,
+                school_image_url: orgDetails.school_image_url,
+                affiliation_name: orgDetails.affiliation_name,
+                affiliation_number: orgDetails.affiliation_number,
                 status: t.status || 'Active'
             };
 
@@ -469,6 +495,11 @@ export const handler = async (event) => {
                 organization_name: orgDetails.organization_name,
                 org_name: orgDetails.organization_name,
                 org_code: orgDetails.org_code,
+                logo_url: orgDetails.logo_url,
+                organization_logo_url: orgDetails.organization_logo_url,
+                school_image_url: orgDetails.school_image_url,
+                affiliation_name: orgDetails.affiliation_name,
+                affiliation_number: orgDetails.affiliation_number,
                 status: p.status,
                 children
             };

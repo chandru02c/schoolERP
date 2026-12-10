@@ -7,7 +7,7 @@
 
 import { dbExecute, dbQueryRaw, dbTransaction } from './db.mjs';
 import { validateOrg, extractOrgId } from './orgValidator.mjs';
-import { notifyMarksEntry } from './notificationService.mjs';
+import { notifyExamPublished, notifyReportCardPublished } from './notificationService.mjs';
 
 const CORS_HEADERS = {
     'Content-Type': 'application/json',
@@ -318,9 +318,28 @@ export const handler = async (event) => {
         } else {
             delete body.teacher_id;
         }
-    } else if (action === 'PUBLISH_EXAM_MARKS' || action === 'SUBMIT_EXAM_MARKS') {
-        if (!body.exam_id) {
-            return respond(400, false, 'exam_id is required');
+    } else if (action === 'PUBLISH_EXAM_MARKS' || action === 'SUBMIT_EXAM_MARKS' || action === 'PUBLISH_EXAM') {
+        if (!body.exam_id && !(body.academic_set_id && body.exam_name)) {
+            return respond(400, false, 'exam_id (or academic_set_id and exam_name) is required');
+        }
+    } else if (action === 'CREATE_TERM') {
+        if (!body.academic_year_id) {
+            return respond(400, false, 'academic_year_id is required');
+        }
+        if (!body.term_name) {
+            return respond(400, false, 'term_name is required');
+        }
+    } else if (action === 'UPDATE_TERM' || action === 'TOGGLE_TERM_STATUS' || action === 'DELETE_TERM') {
+        if (!body.term_id) {
+            return respond(400, false, 'term_id is required');
+        }
+    } else if (action === 'GENERATE_REPORT_CARDS' || action === 'PUBLISH_REPORT_CARDS') {
+        if (!body.academic_year_id || !body.academic_set_id || !body.term_id) {
+            return respond(400, false, 'academic_year_id, academic_set_id, and term_id are required');
+        }
+    } else if (action === 'UPDATE_ORGANIZATION_DETAILS') {
+        if (!orgId) {
+            return respond(400, false, 'org_id is required');
         }
     } else if (action === 'SAVE_TIMETABLE') {
         if (!body.academic_set_id) {
@@ -369,22 +388,42 @@ export const handler = async (event) => {
             );
         }
 
-        // Trigger Marks Entry / Published Notification to Parents
-        if (action === 'SAVE_STUDENT_MARKS' || action === 'PUBLISH_EXAM_MARKS' || action === 'SUBMIT_EXAM_MARKS') {
+        // Trigger Exam Published Notification to Parents (only when published, not draft marks save)
+        if (action === 'PUBLISH_EXAM_MARKS' || action === 'SUBMIT_EXAM_MARKS' || action === 'PUBLISH_EXAM') {
             try {
-                await notifyMarksEntry(
+                await notifyExamPublished(
                     {
                         org_id: orgId,
-                        exam_id: body.exam_id,
-                        marks_list: body.marks || [],
-                        is_published: action !== 'SAVE_STUDENT_MARKS',
+                        exam_id: body.exam_id || result?.data?.exam_id,
+                        exam_name: body.exam_name || result?.data?.exam_name,
+                        academic_set_id: body.academic_set_id || result?.data?.academic_set_id,
                         teacher_id: userId
                     },
                     dbExecute,
                     dbQueryRaw
                 );
             } catch (notifErr) {
-                console.warn('[school_manage_academic] Marks notification dispatch warning:', notifErr.message);
+                console.warn('[school_manage_academic] Exam published notification dispatch warning:', notifErr.message);
+            }
+        }
+
+        // Trigger Report Card Published Notification to Parents
+        if (action === 'PUBLISH_REPORT_CARDS') {
+            try {
+                await notifyReportCardPublished(
+                    {
+                        org_id: orgId,
+                        academic_year_id: body.academic_year_id,
+                        academic_set_id: body.academic_set_id,
+                        term_id: body.term_id,
+                        term_name: result?.data?.term_name || body.term_name || 'Term',
+                        published_by: userId
+                    },
+                    dbExecute,
+                    dbQueryRaw
+                );
+            } catch (notifErr) {
+                console.warn('[school_manage_academic] Report card notification dispatch warning:', notifErr.message);
             }
         }
 

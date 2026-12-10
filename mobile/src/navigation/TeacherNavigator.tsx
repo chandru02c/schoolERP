@@ -25,6 +25,7 @@ import TeacherNotificationScreen from '../screens/teacher/TeacherNotificationScr
 import TeacherEventsScreen from '../screens/teacher/TeacherEventsScreen';
 import TeacherHolidayScreen from '../screens/teacher/TeacherHolidayScreen';
 import TeacherLeaveScreen from '../screens/teacher/TeacherLeaveScreen';
+import TeacherFeesScreen from '../screens/teacher/TeacherFeesScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -118,6 +119,7 @@ export const TeacherNavigator: React.FC = () => {
       <Stack.Screen name="TeacherEvents" component={TeacherEventsScreen} />
       <Stack.Screen name="TeacherHoliday" component={TeacherHolidayScreen} />
       <Stack.Screen name="TeacherLeave" component={TeacherLeaveScreen} />
+      <Stack.Screen name="TeacherFees" component={TeacherFeesScreen} />
       <Stack.Screen name="TeacherCalendar" component={TeacherCalendarScreen} />
       <Stack.Screen name="TeacherProfile" component={TeacherProfileScreen} />
     </Stack.Navigator>

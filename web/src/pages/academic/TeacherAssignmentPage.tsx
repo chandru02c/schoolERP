@@ -75,6 +75,7 @@ export const TeacherAssignmentPage: React.FC = () => {
   const [subjectForm, setSubjectForm] = useState({
     subject_name: '',
     subject_code: '',
+    subject_type: 'MAIN' as 'MAIN' | 'CO_SCHOLASTIC',
     teacher_id: 0,
     periods_per_week: 5,
   });
@@ -129,6 +130,7 @@ export const TeacherAssignmentPage: React.FC = () => {
     setSubjectForm({
       subject_name: '',
       subject_code: '',
+      subject_type: 'MAIN',
       teacher_id: teacherList[0]?.teacher_id || 0,
       periods_per_week: 5,
     });
@@ -427,6 +429,21 @@ export const TeacherAssignmentPage: React.FC = () => {
               value={subjectForm.subject_code}
               onChange={(e) => setSubjectForm({ ...subjectForm, subject_code: e.target.value })}
             />
+            <TextField
+              select
+              label="Subject Type"
+              fullWidth
+              value={subjectForm.subject_type}
+              onChange={(e) =>
+                setSubjectForm({
+                  ...subjectForm,
+                  subject_type: e.target.value as 'MAIN' | 'CO_SCHOLASTIC',
+                })
+              }
+            >
+              <MenuItem value="MAIN">Main Subject (Scholastic)</MenuItem>
+              <MenuItem value="CO_SCHOLASTIC">Co-Scholastic Subject</MenuItem>
+            </TextField>
             <TextField
               select
               label="Subject Teacher"

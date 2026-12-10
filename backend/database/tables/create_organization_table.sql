@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS school.organization (
     date_format VARCHAR(30) DEFAULT 'YYYY-MM-DD',
     academic_year_start_month VARCHAR(20) DEFAULT 'June',
     logo_url TEXT,
+    organization_logo_url TEXT,
+    school_image_url TEXT,
+    affiliation_name VARCHAR(255),
+    affiliation_number VARCHAR(100),
     
     -- Lifecycle & Status
     status VARCHAR(30) DEFAULT 'ACTIVE',

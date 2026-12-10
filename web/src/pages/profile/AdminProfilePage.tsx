@@ -44,7 +44,18 @@ import {
   ContentCopy as CopyIcon,
   Check as CheckIcon,
   Print as PrintIcon,
+  CloudUpload as UploadIcon,
+  Edit as EditIcon,
+  Save as SaveIcon,
+  Close as CloseIcon,
+  Image as ImageIcon,
+  Verified as VerifiedIcon,
 } from '@mui/icons-material';
+import {
+  TextField,
+  CircularProgress,
+  LinearProgress,
+} from '@mui/material';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -56,7 +67,10 @@ import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../hooks/useAuth';
 import { sessionService } from '../../utils/sessionService';
 import { teacherApi } from '../../api/teacherApi';
+import { organizationApi } from '../../api/organization';
+import { documentApi } from '../../api/documentApi';
 import { TeacherFull } from '../../types/teacher';
+import { OrganizationData } from '../../types';
 import { TEACHER_STATUS_COLORS } from '../../constants';
 
 /**
@@ -155,6 +169,24 @@ export const AdminProfilePage: React.FC = () => {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Organization Details state
+  const [orgDetails, setOrgDetails] = useState<Partial<OrganizationData>>(() => sessionService.getOrganization() || {});
+  const [orgEditing, setOrgEditing] = useState<boolean>(false);
+  const [orgForm, setOrgForm] = useState({
+    organization_name: '',
+    affiliation_name: '',
+    affiliation_number: '',
+    organization_logo_url: '',
+    school_image_url: '',
+  });
+  const [savingOrg, setSavingOrg] = useState<boolean>(false);
+  const [uploadingLogo, setUploadingLogo] = useState<number | null>(null);
+  const [uploadingSchoolImg, setUploadingSchoolImg] = useState<number | null>(null);
+
+  const activeOrgId = useMemo(() => {
+    return Number(sessionService.getOrgId() || user?.orgId || 1001);
+  }, [user?.orgId]);
+
   // Determine active Admin ID using route param, auth state, or session storage
   const activeAdminId = useMemo(() => {
     return (
@@ -200,9 +232,136 @@ export const AdminProfilePage: React.FC = () => {
     }
   }, [activeAdminId]);
 
+  const fetchOrgDetails = useCallback(async () => {
+    try {
+      const res = await organizationApi.getDetails(activeOrgId);
+      const data = (res as any)?.data;
+      if (data) {
+        setOrgDetails(data);
+        setOrgForm({
+          organization_name: data.organization_name || '',
+          affiliation_name: data.affiliation_name || '',
+          affiliation_number: data.affiliation_number || '',
+          organization_logo_url: data.organization_logo_url || data.logo_url || '',
+          school_image_url: data.school_image_url || '',
+        });
+      }
+    } catch (err) {
+      const cached = sessionService.getOrganization();
+      if (cached) {
+        setOrgDetails(cached);
+        setOrgForm({
+          organization_name: cached.organization_name || '',
+          affiliation_name: cached.affiliation_name || '',
+          affiliation_number: cached.affiliation_number || '',
+          organization_logo_url: cached.organization_logo_url || cached.logo_url || '',
+          school_image_url: cached.school_image_url || '',
+        });
+      }
+    }
+  }, [activeOrgId]);
+
   useEffect(() => {
     fetchProfile();
-  }, [fetchProfile]);
+    fetchOrgDetails();
+  }, [fetchProfile, fetchOrgDetails]);
+
+  const validateAndUploadOrgImage = async (
+    file: File,
+    targetField: 'organization_logo_url' | 'school_image_url'
+  ) => {
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (!allowedTypes.includes(file.type.toLowerCase()) && !['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
+      toast.error('Invalid image format. Allowed types: JPG, JPEG, PNG, WEBP.');
+      return;
+    }
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      toast.error('Image size must be 5 MB or less.');
+      return;
+    }
+
+    const setProgress = targetField === 'organization_logo_url' ? setUploadingLogo : setUploadingSchoolImg;
+    setProgress(1);
+    try {
+      const presigned = await documentApi.getPresignedUrl({
+        org_id: activeOrgId,
+        module: 'ORGANIZATION',
+        entity_id: activeOrgId,
+        file_name: file.name,
+        content_type: file.type || 'image/png',
+        file_size: file.size,
+      });
+
+      if (!presigned?.success || !presigned?.data?.uploadUrl) {
+        throw new Error(presigned?.message || 'Could not generate S3 upload URL.');
+      }
+
+      await documentApi.uploadToS3(presigned.data.uploadUrl, file, (pct) => setProgress(pct));
+      const uploadedUrl = presigned.data.fileUrl;
+
+      setOrgForm((prev) => ({ ...prev, [targetField]: uploadedUrl }));
+      setOrgEditing(true);
+      toast.success(
+        targetField === 'organization_logo_url'
+          ? 'Organization Logo uploaded to S3. Click Save Changes to persist.'
+          : 'School Image uploaded to S3. Click Save Changes to persist.'
+      );
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to upload image to S3.');
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  const handleSaveOrgDetails = async () => {
+    if (!orgForm.organization_name.trim()) {
+      toast.error('Organization Name is required.');
+      return;
+    }
+    setSavingOrg(true);
+    try {
+      const res = await organizationApi.updateDetails(
+        {
+          organization_name: orgForm.organization_name.trim(),
+          affiliation_name: orgForm.affiliation_name.trim(),
+          affiliation_number: orgForm.affiliation_number.trim(),
+          organization_logo_url: orgForm.organization_logo_url.trim(),
+          logo_url: orgForm.organization_logo_url.trim(),
+          school_image_url: orgForm.school_image_url.trim(),
+        },
+        activeOrgId
+      );
+
+      if (!res?.success) {
+        throw new Error(res?.message || 'Failed to update organization details.');
+      }
+
+      const updatedOrg = res.data || { ...orgDetails, ...orgForm, logo_url: orgForm.organization_logo_url };
+      setOrgDetails(updatedOrg);
+      setOrgEditing(false);
+
+      // Sync updated organization details to localStorage/sessionStorage session
+      const existingSession = sessionService.getSessionData();
+      if (existingSession) {
+        sessionService.saveSession({
+          ...existingSession,
+          teacher_id: sessionService.getTeacherId(),
+          email: sessionService.getEmail() || '',
+          org_id: activeOrgId,
+          user_type: sessionService.getUserType(),
+          organization: { ...(existingSession.organization || {}), ...updatedOrg },
+        });
+      }
+
+      toast.success('Organization details saved successfully.');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to save organization details.');
+    } finally {
+      setSavingOrg(false);
+    }
+  };
 
   // Loading state
   if (loading) {
@@ -1006,6 +1165,267 @@ export const AdminProfilePage: React.FC = () => {
           </Grid>
         </Grid>
       )}
+      {/* ── Organization Details Section ── */}
+      <Box sx={{ mt: 3.5 }}>
+        <AppCard
+          title="Organization Details"
+          subtitle="Manage school branding, S3-hosted logo & campus image, and board affiliation metadata"
+          headerAction={
+            <Box sx={{ display: 'flex', gap: 1 }}>
+              {orgEditing ? (
+                <>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<CloseIcon />}
+                    onClick={() => {
+                      setOrgEditing(false);
+                      setOrgForm({
+                        organization_name: orgDetails.organization_name || '',
+                        affiliation_name: orgDetails.affiliation_name || '',
+                        affiliation_number: orgDetails.affiliation_number || '',
+                        organization_logo_url: orgDetails.organization_logo_url || orgDetails.logo_url || '',
+                        school_image_url: orgDetails.school_image_url || '',
+                      });
+                    }}
+                    disabled={savingOrg}
+                    sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={savingOrg ? <CircularProgress size={16} color="inherit" /> : <SaveIcon />}
+                    onClick={handleSaveOrgDetails}
+                    disabled={savingOrg || uploadingLogo !== null || uploadingSchoolImg !== null}
+                    sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700 }}
+                  >
+                    {savingOrg ? 'Saving...' : 'Save Changes'}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<EditIcon />}
+                  onClick={() => setOrgEditing(true)}
+                  sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700 }}
+                >
+                  Edit Organization Details
+                </Button>
+              )}
+            </Box>
+          }
+        >
+          <Grid container spacing={3}>
+            {/* Organization Logo Upload & Preview */}
+            <Grid item xs={12} md={4}>
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 2.5,
+                  borderRadius: 3,
+                  bgcolor: '#F8FAFC',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 1.5,
+                  height: '100%',
+                }}
+              >
+                <Typography variant="subtitle2" fontWeight={700} color="#0F172A">
+                  Organization Logo
+                </Typography>
+                <Box
+                  sx={{
+                    width: 112,
+                    height: 112,
+                    borderRadius: 3,
+                    border: '2px dashed #CBD5E1',
+                    bgcolor: '#fff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {orgForm.organization_logo_url ? (
+                    <Box
+                      component="img"
+                      src={orgForm.organization_logo_url}
+                      alt="Organization Logo"
+                      sx={{ width: '100%', height: '100%', objectFit: 'contain', p: 0.5 }}
+                    />
+                  ) : (
+                    <SchoolIcon sx={{ fontSize: 44, color: '#94A3B8' }} />
+                  )}
+                </Box>
+                {uploadingLogo !== null && (
+                  <Box sx={{ width: '100%' }}>
+                    <LinearProgress variant="determinate" value={uploadingLogo} sx={{ borderRadius: 1 }} />
+                    <Typography variant="caption" color="primary">Uploading {uploadingLogo}%</Typography>
+                  </Box>
+                )}
+                <Button
+                  component="label"
+                  size="small"
+                  variant="outlined"
+                  startIcon={<UploadIcon />}
+                  disabled={uploadingLogo !== null}
+                  sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                >
+                  Upload Organization Logo
+                  <input
+                    type="file"
+                    hidden
+                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) validateAndUploadOrgImage(file, 'organization_logo_url');
+                      e.target.value = '';
+                    }}
+                  />
+                </Button>
+                <Typography variant="caption" color="text.secondary">
+                  JPG, PNG, WEBP • Max 5 MB
+                </Typography>
+              </Paper>
+            </Grid>
+
+            {/* School Image Upload & Preview */}
+            <Grid item xs={12} md={4}>
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 2.5,
+                  borderRadius: 3,
+                  bgcolor: '#F8FAFC',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 1.5,
+                  height: '100%',
+                }}
+              >
+                <Typography variant="subtitle2" fontWeight={700} color="#0F172A">
+                  School Image
+                </Typography>
+                <Box
+                  sx={{
+                    width: '100%',
+                    maxWidth: 200,
+                    height: 112,
+                    borderRadius: 3,
+                    border: '2px dashed #CBD5E1',
+                    bgcolor: '#fff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {orgForm.school_image_url ? (
+                    <Box
+                      component="img"
+                      src={orgForm.school_image_url}
+                      alt="School Image"
+                      sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <ImageIcon sx={{ fontSize: 44, color: '#94A3B8' }} />
+                  )}
+                </Box>
+                {uploadingSchoolImg !== null && (
+                  <Box sx={{ width: '100%' }}>
+                    <LinearProgress variant="determinate" value={uploadingSchoolImg} sx={{ borderRadius: 1 }} />
+                    <Typography variant="caption" color="primary">Uploading {uploadingSchoolImg}%</Typography>
+                  </Box>
+                )}
+                <Button
+                  component="label"
+                  size="small"
+                  variant="outlined"
+                  startIcon={<UploadIcon />}
+                  disabled={uploadingSchoolImg !== null}
+                  sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                >
+                  Upload School Image
+                  <input
+                    type="file"
+                    hidden
+                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) validateAndUploadOrgImage(file, 'school_image_url');
+                      e.target.value = '';
+                    }}
+                  />
+                </Button>
+                <Typography variant="caption" color="text.secondary">
+                  JPG, PNG, WEBP • Max 5 MB
+                </Typography>
+              </Paper>
+            </Grid>
+
+            {/* Organization Metadata Fields */}
+            <Grid item xs={12} md={4}>
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, height: '100%', justifyContent: 'center' }}>
+                {orgEditing ? (
+                  <>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      required
+                      label="Organization Name"
+                      value={orgForm.organization_name}
+                      onChange={(e) => setOrgForm((p) => ({ ...p, organization_name: e.target.value }))}
+                    />
+                    <TextField
+                      size="small"
+                      fullWidth
+                      label="Affiliation Name"
+                      placeholder="e.g. C.B.S.E. DELHI / ICSE / State Board"
+                      value={orgForm.affiliation_name}
+                      onChange={(e) => setOrgForm((p) => ({ ...p, affiliation_name: e.target.value }))}
+                    />
+                    <TextField
+                      size="small"
+                      fullWidth
+                      label="Affiliation Number"
+                      placeholder="e.g. 831067"
+                      value={orgForm.affiliation_number}
+                      onChange={(e) => setOrgForm((p) => ({ ...p, affiliation_number: e.target.value }))}
+                    />
+                  </>
+                ) : (
+                  <Box sx={{ display: 'flex', flexDirection: 'column' }}>
+                    <ProfileFieldRow
+                      label="Organization Name"
+                      value={orgDetails.organization_name || sessionService.getOrgName()}
+                      icon={<BusinessIcon />}
+                    />
+                    <ProfileFieldRow
+                      label="Affiliation Name"
+                      value={orgDetails.affiliation_name || '—'}
+                      icon={<VerifiedIcon />}
+                    />
+                    <ProfileFieldRow
+                      label="Affiliation Number"
+                      value={orgDetails.affiliation_number || '—'}
+                      icon={<BadgeIcon />}
+                      copyable
+                      isLast
+                    />
+                  </Box>
+                )}
+              </Box>
+            </Grid>
+          </Grid>
+        </AppCard>
+      </Box>
     </Box>
   );
 };

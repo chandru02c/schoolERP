@@ -155,6 +155,22 @@ export const handler = async (event) => {
         // DELETE REQUESTS
         // =====================================================================
         if (method === 'DELETE') {
+            const feeItemId = queryParams.fee_item_id || body.fee_item_id;
+            if (feeItemId || rawPath.includes('/fees/items')) {
+                const targetItemId = feeItemId || pathParams.id;
+                if (!targetItemId) {
+                    return respond(400, false, 'fee_item_id is required.');
+                }
+                const itemRes = await dbExecute(
+                    MANAGE_FEES_SQL,
+                    ['DELETE_CLASS_FEE_ITEM', orgId, JSON.stringify({ fee_item_id: Number(targetItemId) }), userId],
+                    orgId
+                );
+                if (!itemRes?.success) {
+                    return respond(400, false, itemRes?.message || 'Failed to delete class fee item.', null, {}, { code: itemRes?.error_code });
+                }
+                return respond(200, true, itemRes.message, itemRes.data || null);
+            }
             const feeStructureId = pathParams.id || queryParams.fee_structure_id || body.fee_structure_id;
             if (!feeStructureId) {
                 return respond(400, false, 'fee_structure_id is required.');

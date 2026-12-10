@@ -51,6 +51,7 @@ import {
 import { ROUTES, CLASS_STATUS_LIST } from '../../constants';
 import { ClassSection } from '../../types/class';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import ClassFeeStructurePanel from '../../components/class/ClassFeeStructurePanel';
 
 const EditClassPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -370,6 +371,13 @@ const EditClassPage: React.FC = () => {
           </Card>
         </Grid>
       </Grid>
+
+      {id && (
+        <ClassFeeStructurePanel
+          classId={Number(id)}
+          className={className || selectedClass?.class_name}
+        />
+      )}
 
       {/* Section Create/Edit Modal */}
       <Dialog

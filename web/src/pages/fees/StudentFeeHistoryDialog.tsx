@@ -32,11 +32,15 @@ import {
   OpenInNew as OpenIcon,
   History as HistoryIcon,
   Security as AuditIcon,
+  Print as PrintIcon,
 } from '@mui/icons-material';
 import dayjs from 'dayjs';
 import { feesApi } from '../../api/feesApi';
 import { StudentFeeHistory } from '../../types/fees';
 import StatusChip from '../../components/common/StatusChip';
+import FeeReceiptDialog from '../../components/fees/FeeReceiptDialog';
+import { FeeReceiptPayload, mapPaymentToReceiptPayload } from '../../utils/feeReceiptTemplate';
+import { sessionService } from '../../utils/sessionService';
 
 interface StudentFeeHistoryDialogProps {
   open: boolean;
@@ -54,6 +58,7 @@ export const StudentFeeHistoryDialog: React.FC<StudentFeeHistoryDialogProps> = (
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState<StudentFeeHistory | null>(null);
   const [tab, setTab] = useState(0);
+  const [receiptPreview, setReceiptPreview] = useState<FeeReceiptPayload | null>(null);
 
   useEffect(() => {
     if (open && studentId) {
@@ -127,6 +132,24 @@ export const StudentFeeHistoryDialog: React.FC<StudentFeeHistoryDialogProps> = (
               ))}
             </Grid>
 
+            {Array.isArray(history.fee_structure?.fee_items) && history.fee_structure.fee_items.length > 0 && (
+              <Paper variant="outlined" sx={{ p: 1.5, mb: 2.5, borderRadius: 2 }}>
+                <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+                  CONFIGURED CLASS FEE STRUCTURE ({history.class_name})
+                </Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                  {history.fee_structure.fee_items.map((item, idx) => (
+                    <Chip
+                      key={item.fee_item_id || idx}
+                      size="small"
+                      variant="outlined"
+                      label={`${item.fee_name} (${item.fee_category}): ₹${Number(item.amount || 0).toLocaleString('en-IN')}`}
+                    />
+                  ))}
+                </Box>
+              </Paper>
+            )}
+
             <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
               <Tab icon={<HistoryIcon fontSize="small" />} iconPosition="start" label={`Payment History (${history.payments?.length || 0})`} />
               <Tab icon={<AuditIcon fontSize="small" />} iconPosition="start" label={`Audit Trail (${history.audit_history?.length || 0})`} />
@@ -139,10 +162,10 @@ export const StudentFeeHistoryDialog: React.FC<StudentFeeHistoryDialogProps> = (
                     <TableRow>
                       <TableCell sx={{ fontWeight: 700 }}>Receipt No</TableCell>
                       <TableCell sx={{ fontWeight: 700 }}>Payment Date</TableCell>
-                      <TableCell sx={{ fontWeight: 700 }}>Type / Mode</TableCell>
+                      <TableCell sx={{ fontWeight: 700 }}>Particulars / Mode</TableCell>
                       <TableCell sx={{ fontWeight: 700 }} align="right">Paid Amount</TableCell>
                       <TableCell sx={{ fontWeight: 700 }}>Remarks</TableCell>
-                      <TableCell sx={{ fontWeight: 700 }}>Fee Slip</TableCell>
+                      <TableCell sx={{ fontWeight: 700 }} align="right">Receipt &amp; Slip</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -160,15 +183,38 @@ export const StudentFeeHistoryDialog: React.FC<StudentFeeHistoryDialogProps> = (
                             <TableCell sx={{ fontWeight: 700, color: 'primary.main' }}>{p.receipt_no}</TableCell>
                             <TableCell>{dayjs(p.payment_date).format('MMM D, YYYY')}</TableCell>
                             <TableCell>
-                              <Chip label={p.payment_type.replace(/_/g, ' ')} size="small" variant="outlined" sx={{ mr: 0.5, fontSize: '0.7rem' }} />
+                              <Typography variant="body2" fontWeight={600}>
+                                {p.particulars || p.payment_type.replace(/_/g, ' ')}
+                              </Typography>
                               <Typography variant="caption" color="text.secondary">{p.payment_mode}</Typography>
                             </TableCell>
                             <TableCell align="right" sx={{ fontWeight: 800, color: 'success.main' }}>
                               ₹{Number(p.paid_amount).toLocaleString('en-IN')}
                             </TableCell>
                             <TableCell>{p.remarks || '—'}</TableCell>
-                            <TableCell>
-                              {slipUrl ? (
+                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                startIcon={<PrintIcon fontSize="small" />}
+                                onClick={() =>
+                                  setReceiptPreview(
+                                    mapPaymentToReceiptPayload(p, {
+                                      student_name: history.student_name,
+                                      father_name: history.father_name,
+                                      admission_number: history.admission_number,
+                                      class_name: history.class_name,
+                                      section: history.section,
+                                      year_name: history.year_name,
+                                      organization: history.organization || sessionService.getOrganization() || undefined,
+                                    })
+                                  )
+                                }
+                                sx={{ mr: slipUrl ? 1 : 0, textTransform: 'none' }}
+                              >
+                                Receipt PDF
+                              </Button>
+                              {slipUrl && (
                                 <Button
                                   size="small"
                                   variant="text"
@@ -177,10 +223,8 @@ export const StudentFeeHistoryDialog: React.FC<StudentFeeHistoryDialogProps> = (
                                   target="_blank"
                                   rel="noopener noreferrer"
                                 >
-                                  {p.receipt_file_name || 'View Slip'}
+                                  Slip
                                 </Button>
-                              ) : (
-                                <Typography variant="caption" color="text.disabled">No Slip</Typography>
                               )}
                             </TableCell>
                           </TableRow>
@@ -236,6 +280,11 @@ export const StudentFeeHistoryDialog: React.FC<StudentFeeHistoryDialogProps> = (
       <DialogActions sx={{ px: 3, py: 2 }}>
         <Button onClick={onClose} variant="contained">Close</Button>
       </DialogActions>
+      <FeeReceiptDialog
+        open={Boolean(receiptPreview)}
+        receipt={receiptPreview}
+        onClose={() => setReceiptPreview(null)}
+      />
     </Dialog>
   );
 };

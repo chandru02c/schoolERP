@@ -6,6 +6,7 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import {
   AcademicYear,
+  AcademicTerm,
   AcademicSet,
   EnrolledStudent,
   AcademicCalendarEvent,
@@ -22,6 +23,7 @@ const initialState: AcademicState = {
   years: [],
   activeYear: null,
   selectedYearId: null,
+  terms: [],
   sets: [],
   currentSetDetails: null,
   enrolledStudents: [],
@@ -109,11 +111,23 @@ export const fetchAcademicCalendar = createAsyncThunk(
   }
 );
 
+export const fetchAcademicTerms = createAsyncThunk(
+  'academic/fetchAcademicTerms',
+  async ({ academicYearId, activeOnly }: { academicYearId?: number; activeOnly?: boolean } = {}, { rejectWithValue }) => {
+    try {
+      const response = await academicApi.getTerms(academicYearId, activeOnly);
+      return response.data || [];
+    } catch (err: any) {
+      return rejectWithValue(err.response?.data?.message || err.message || 'Failed to fetch academic terms');
+    }
+  }
+);
+
 export const fetchAcademicExams = createAsyncThunk(
   'academic/fetchAcademicExams',
-  async ({ academicYearId, academicSetId, teacherId }: { academicYearId?: number; academicSetId?: number; teacherId?: number } = {}, { rejectWithValue }) => {
+  async ({ academicYearId, academicSetId, teacherId, termId }: { academicYearId?: number; academicSetId?: number; teacherId?: number; termId?: number } = {}, { rejectWithValue }) => {
     try {
-      const response = await academicApi.getExams(academicYearId, academicSetId, teacherId);
+      const response = await academicApi.getExams(academicYearId, academicSetId, teacherId, termId);
       return response.data || [];
     } catch (err: any) {
       return rejectWithValue(err.response?.data?.message || err.message || 'Failed to fetch academic exams');
@@ -354,20 +368,26 @@ export const createAcademicExam = createAsyncThunk(
   'academic/createAcademicExam',
   async (payload: {
     academic_year_id?: number;
+    term_id?: number | null;
     academic_set_id?: number;
     class_id?: number;
     subject_name?: string;
+    subject_type?: 'MAIN' | 'CO_SCHOLASTIC';
     teacher_id?: number;
     exam_name: string;
     exam_type?: string;
     exam_date?: string;
     max_marks?: number;
     passing_marks?: number;
+    enable_grading?: boolean;
+    grading_scale?: any[];
     status?: string;
     subjects?: Array<{
       subject_name: string;
       subject_code?: string;
+      subject_type?: 'MAIN' | 'CO_SCHOLASTIC';
       teacher_id?: number;
+      academic_set_id?: number;
       max_marks: number;
       passing_marks: number;
       exam_date?: string;
@@ -475,6 +495,11 @@ const academicSlice = createSlice({
     // Calendar
     builder.addCase(fetchAcademicCalendar.fulfilled, (state, action) => {
       state.calendarEvents = action.payload;
+    });
+
+    // Terms
+    builder.addCase(fetchAcademicTerms.fulfilled, (state, action) => {
+      state.terms = action.payload;
     });
 
     // Exams

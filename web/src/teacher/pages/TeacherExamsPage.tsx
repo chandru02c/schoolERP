@@ -26,8 +26,8 @@ import toast from 'react-hot-toast';
 import AppCard from '../../components/common/AppCard';
 import { teacherApiService } from '../services/teacherApiService';
 import { academicApi } from '../../api/academicApi';
-import { AcademicYear } from '../../types/academic';
-import { ExamScheduleItem, ExamSubjectItem, StudentExamMark } from '../types';
+import { AcademicYear, AcademicTerm } from '../../types/academic';
+import { ExamScheduleItem, ExamSubjectItem, GradingScaleItem, StudentExamMark } from '../types';
 import { useAuth } from '../../hooks/useAuth';
 import { sessionService } from '../../utils/sessionService';
 
@@ -50,6 +50,8 @@ export const TeacherExamsPage: React.FC = () => {
 
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
   const [selectedYearId, setSelectedYearId] = useState<number | ''>('');
+  const [terms, setTerms] = useState<AcademicTerm[]>([]);
+  const [selectedTermId, setSelectedTermId] = useState<number | 'ALL'>('ALL');
   const [exams, setExams] = useState<ExamScheduleItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [expandedExamKeys, setExpandedExamKeys] = useState<Record<string, boolean>>({});
@@ -99,6 +101,16 @@ export const TeacherExamsPage: React.FC = () => {
   useEffect(() => {
     if (selectedYearId !== '') {
       loadExams(Number(selectedYearId));
+      academicApi
+        .getTerms(Number(selectedYearId))
+        .then((res) => {
+          if (res.success && Array.isArray(res.data)) {
+            setTerms(res.data);
+          } else {
+            setTerms([]);
+          }
+        })
+        .catch(() => setTerms([]));
     }
   }, [selectedYearId]);
 
@@ -112,6 +124,10 @@ export const TeacherExamsPage: React.FC = () => {
       section?: string;
       set_name?: string;
       academic_set_id?: number;
+      term_id?: number;
+      term_name?: string;
+      enable_grading?: boolean;
+      grading_scale?: GradingScaleItem[] | null;
       date: string;
       is_published: boolean;
       subjects: ExamSubjectItem[];
@@ -119,8 +135,10 @@ export const TeacherExamsPage: React.FC = () => {
       evaluated_count?: number;
     }>();
 
-    exams.forEach((ex) => {
-      const key = `${ex.academic_set_id || ex.class_name}_${ex.exam_name}`;
+    exams
+      .filter((ex) => selectedTermId === 'ALL' || ex.term_id === selectedTermId)
+      .forEach((ex) => {
+      const key = `${ex.academic_set_id || ex.class_name}_${ex.exam_name}_${ex.term_id || 0}`;
       if (!map.has(key)) {
         map.set(key, {
           key,
@@ -130,6 +148,10 @@ export const TeacherExamsPage: React.FC = () => {
           section: ex.section,
           set_name: ex.set_name || (ex.section ? `${ex.class_name} - ${ex.section}` : ex.class_name),
           academic_set_id: ex.academic_set_id,
+          term_id: ex.term_id,
+          term_name: ex.term_name,
+          enable_grading: Boolean(ex.enable_grading),
+          grading_scale: ex.grading_scale || null,
           date: ex.date,
           is_published: ex.is_published,
           subjects: [],
@@ -139,17 +161,29 @@ export const TeacherExamsPage: React.FC = () => {
       }
 
       const group = map.get(key)!;
+      if (ex.enable_grading) {
+        group.enable_grading = true;
+      }
+      if (Array.isArray(ex.grading_scale) && ex.grading_scale.length > 0 && !group.grading_scale) {
+        group.grading_scale = ex.grading_scale;
+      }
       const subList: ExamSubjectItem[] = Array.isArray(ex.subjects) && ex.subjects.length > 0
         ? ex.subjects
         : [
             {
               exam_id: ex.id,
               subject_name: ex.subject,
+              subject_type: ex.subject_type || 'MAIN',
               teacher_id: ex.teacher_id,
               teacher_name: ex.teacher_name,
               max_marks: ex.max_marks,
               passing_marks: ex.pass_marks,
               exam_date: ex.date,
+              term_id: ex.term_id,
+              term_name: ex.term_name,
+              enable_grading: ex.enable_grading,
+              grading_scale: ex.grading_scale || null,
+              is_published: ex.is_published,
               evaluated_count: ex.evaluated_count || 0,
               total_students_count: ex.total_students_count || 0,
               status: ex.status || (ex.is_published ? 'PUBLISHED' : 'SCHEDULED'),
@@ -163,10 +197,15 @@ export const TeacherExamsPage: React.FC = () => {
           group.evaluated_count = (group.evaluated_count || 0) + (sub.evaluated_count || 0);
         }
       });
+      if (group.subjects.length > 0) {
+        group.is_published = group.subjects.every(
+          (s) => s.status === 'PUBLISHED' || Boolean(s.is_published)
+        );
+      }
     });
 
     return Array.from(map.values());
-  }, [exams]);
+  }, [exams, selectedTermId]);
 
   const toggleExpand = (key: string) => {
     setExpandedExamKeys((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -182,15 +221,29 @@ export const TeacherExamsPage: React.FC = () => {
     return true; // default permit if unassigned/not specified
   };
 
+  const activeGradingEnabled = Boolean(activeSubject?.enable_grading ?? activeExam?.enable_grading);
+  const activeGradingScale: GradingScaleItem[] = useMemo(() => {
+    const scale = activeSubject?.grading_scale || activeExam?.grading_scale;
+    if (Array.isArray(scale) && scale.length > 0) return scale;
+    return [
+      { grade: 'A+', min_percentage: 90, max_percentage: 100 },
+      { grade: 'A', min_percentage: 80, max_percentage: 89 },
+      { grade: 'B+', min_percentage: 70, max_percentage: 79 },
+      { grade: 'B', min_percentage: 60, max_percentage: 69 },
+      { grade: 'C', min_percentage: 50, max_percentage: 59 },
+      { grade: 'D', min_percentage: 35, max_percentage: 49 },
+      { grade: 'F', min_percentage: 0, max_percentage: 34 },
+    ];
+  }, [activeSubject, activeExam]);
+
   const calculateGrade = (score: number, max: number): string => {
+    if (!activeGradingEnabled) return '';
     const pct = max > 0 ? (score / max) * 100 : 0;
-    if (pct >= 90) return 'A+';
-    if (pct >= 80) return 'A';
-    if (pct >= 70) return 'B+';
-    if (pct >= 60) return 'B';
-    if (pct >= 50) return 'C';
-    if (pct >= 35) return 'D';
-    return 'F';
+    const sorted = [...activeGradingScale].sort((a, b) => Number(b.min_percentage) - Number(a.min_percentage));
+    for (const g of sorted) {
+      if (pct >= Number(g.min_percentage)) return g.grade;
+    }
+    return sorted[sorted.length - 1]?.grade || 'F';
   };
 
   const handleOpenMarks = async (exam: any, sub: ExamSubjectItem) => {
@@ -240,6 +293,12 @@ export const TeacherExamsPage: React.FC = () => {
     );
   };
 
+  const handleGradeChange = (studentId: number, grade: string) => {
+    setMarks((prev) =>
+      prev.map((item) => (item.student_id === studentId ? { ...item, grade } : item))
+    );
+  };
+
   const handleRemarksChange = (studentId: number, remarks: string) => {
     setMarks((prev) =>
       prev.map((item) => (item.student_id === studentId ? { ...item, remarks } : item))
@@ -266,10 +325,19 @@ export const TeacherExamsPage: React.FC = () => {
     }
   };
 
-  const handlePublish = async (examId: number) => {
+  const handlePublish = async (exam: {
+    exam_id: number;
+    academic_set_id?: number;
+    exam_name: string;
+  }) => {
     try {
-      await teacherApiService.publishExamResults(examId);
-      toast.success('Exam results published to student and parent portals!');
+      await teacherApiService.publishExamResults(
+        exam.exam_id,
+        true,
+        exam.academic_set_id,
+        exam.exam_name
+      );
+      toast.success(`Exam results for ${exam.exam_name} have been published!`);
       loadExams();
     } catch (err: any) {
       toast.error(err.message || 'Failed to publish exam');
@@ -289,19 +357,38 @@ export const TeacherExamsPage: React.FC = () => {
           </Typography>
         </Box>
 
-        {/* Academic Year Filter */}
-        <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-          <FormControl size="small" sx={{ minWidth: 200, bgcolor: '#fff', borderRadius: 2 }}>
+        {/* Academic Year & Term Filters */}
+        <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+          <FormControl size="small" sx={{ minWidth: 190, bgcolor: '#fff', borderRadius: 2 }}>
             <InputLabel id="academic-year-select-label">Academic Year</InputLabel>
             <Select
               labelId="academic-year-select-label"
               value={selectedYearId}
               label="Academic Year"
-              onChange={(e) => setSelectedYearId(Number(e.target.value))}
+              onChange={(e) => {
+                setSelectedYearId(Number(e.target.value));
+                setSelectedTermId('ALL');
+              }}
             >
               {academicYears.map((yr) => (
                 <MenuItem key={yr.academic_year_id} value={yr.academic_year_id}>
                   {yr.year_name} {yr.is_active || yr.status === 'ACTIVE' ? '(Current)' : ''}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 170, bgcolor: '#fff', borderRadius: 2 }}>
+            <InputLabel id="exam-term-select-label">Term</InputLabel>
+            <Select
+              labelId="exam-term-select-label"
+              value={selectedTermId}
+              label="Term"
+              onChange={(e) => setSelectedTermId(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
+            >
+              <MenuItem value="ALL">All Terms</MenuItem>
+              {terms.map((t) => (
+                <MenuItem key={t.term_id} value={t.term_id}>
+                  {t.term_name}
                 </MenuItem>
               ))}
             </Select>
@@ -368,6 +455,18 @@ export const TeacherExamsPage: React.FC = () => {
                           <Typography variant="body2" sx={{ fontWeight: 700, color: '#0F172A' }}>
                             {exam.exam_name}
                           </Typography>
+                          <Box sx={{ display: 'flex', gap: 0.75, mt: 0.5, flexWrap: 'wrap' }}>
+                            {exam.term_name && (
+                              <Chip label={exam.term_name} size="small" color="info" variant="outlined" sx={{ height: 20, fontSize: '0.7rem', fontWeight: 700 }} />
+                            )}
+                            <Chip
+                              label={exam.enable_grading ? 'Grading Enabled' : 'Marks Only'}
+                              size="small"
+                              color={exam.enable_grading ? 'secondary' : 'default'}
+                              variant="outlined"
+                              sx={{ height: 20, fontSize: '0.7rem', fontWeight: 600 }}
+                            />
+                          </Box>
                         </TableCell>
                         <TableCell>
                           <Chip label={exam.set_name} size="small" variant="outlined" color="primary" sx={{ fontWeight: 700 }} />
@@ -400,10 +499,10 @@ export const TeacherExamsPage: React.FC = () => {
                                 size="small"
                                 variant="contained"
                                 startIcon={<PublishIcon />}
-                                onClick={() => handlePublish(exam.exam_id)}
+                                onClick={() => handlePublish(exam)}
                                 sx={{ bgcolor: '#0D9488', borderRadius: 2, textTransform: 'none', fontWeight: 700, '&:hover': { bgcolor: '#0F766E' } }}
                               >
-                                Publish
+                                Publish Exam
                               </Button>
                             )}
                           </Box>
@@ -434,7 +533,18 @@ export const TeacherExamsPage: React.FC = () => {
                                     const hasAccess = canTeacherEnterMarks(sub);
                                     return (
                                       <TableRow key={sub.exam_id} hover>
-                                        <TableCell sx={{ fontWeight: 600 }}>{sub.subject_name}</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>
+                                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                            <span>{sub.subject_name}</span>
+                                            <Chip
+                                              label={sub.subject_type === 'CO_SCHOLASTIC' ? 'Co-Scholastic' : 'Main'}
+                                              size="small"
+                                              color={sub.subject_type === 'CO_SCHOLASTIC' ? 'secondary' : 'primary'}
+                                              variant="outlined"
+                                              sx={{ height: 20, fontSize: '0.68rem', fontWeight: 700 }}
+                                            />
+                                          </Box>
+                                        </TableCell>
                                         <TableCell>
                                           {sub.teacher_name ? (
                                             <Chip
@@ -535,14 +645,14 @@ export const TeacherExamsPage: React.FC = () => {
                   <TableCell sx={{ fontWeight: 800 }}>Roll No</TableCell>
                   <TableCell sx={{ fontWeight: 800, textAlign: 'center' }}>Absent</TableCell>
                   <TableCell sx={{ fontWeight: 800, width: 150 }}>Marks Obtained (/{activeSubject?.max_marks || 100})</TableCell>
-                  <TableCell sx={{ fontWeight: 800 }}>Grade</TableCell>
+                  {activeGradingEnabled && <TableCell sx={{ fontWeight: 800, width: 130 }}>Grade</TableCell>}
                   <TableCell sx={{ fontWeight: 800 }}>Remarks</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {marks.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} sx={{ textAlign: 'center', py: 4 }}>
+                    <TableCell colSpan={activeGradingEnabled ? 6 : 5} sx={{ textAlign: 'center', py: 4 }}>
                       <Typography variant="body2" color="text.secondary">
                         No students enrolled in this class set.
                       </Typography>
@@ -584,25 +694,32 @@ export const TeacherExamsPage: React.FC = () => {
                           sx={{ width: 100 }}
                         />
                       </TableCell>
-                      <TableCell>
-                        <Chip
-                          label={row.is_absent ? 'AB' : row.grade}
-                          size="small"
-                          sx={{
-                            fontWeight: 800,
-                            bgcolor: row.is_absent
-                              ? '#FEE2E2'
-                              : row.grade.startsWith('A')
-                              ? '#E8F5E9'
-                              : '#E0F2FE',
-                            color: row.is_absent
-                              ? '#B91C1C'
-                              : row.grade.startsWith('A')
-                              ? '#2E7D32'
-                              : '#0369A1',
-                          }}
-                        />
-                      </TableCell>
+                      {activeGradingEnabled && (
+                        <TableCell>
+                          {row.is_absent ? (
+                            <Chip
+                              label="AB"
+                              size="small"
+                              sx={{ fontWeight: 800, bgcolor: '#FEE2E2', color: '#B91C1C' }}
+                            />
+                          ) : (
+                            <TextField
+                              select
+                              size="small"
+                              value={row.grade || ''}
+                              onChange={(e) => handleGradeChange(row.student_id, e.target.value)}
+                              sx={{ minWidth: 95 }}
+                            >
+                              <MenuItem value="">Auto</MenuItem>
+                              {activeGradingScale.map((g) => (
+                                <MenuItem key={g.grade} value={g.grade}>
+                                  {g.grade}
+                                </MenuItem>
+                              ))}
+                            </TextField>
+                          )}
+                        </TableCell>
+                      )}
                       <TableCell>
                         <TextField
                           size="small"

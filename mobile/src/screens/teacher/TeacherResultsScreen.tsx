@@ -30,7 +30,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useAcademic } from '../../context/AcademicContext';
-import { resultService, ExamItem, ExamSubjectItem, StudentExamMarkItem } from '../../services/resultService';
+import { resultService, AcademicTermItem, ExamItem, ExamSubjectItem, GradingScaleItem, StudentExamMarkItem } from '../../services/resultService';
 import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { colors } from '../../theme';
 import { useBackToHome } from '../../hooks/useBackToHome';
@@ -43,9 +43,23 @@ interface GroupedExam {
   section?: string;
   set_name?: string;
   academic_set_id: number;
+  term_id?: number;
+  term_name?: string;
+  enable_grading?: boolean;
+  grading_scale?: GradingScaleItem[] | null;
   exam_date?: string;
   subjects: ExamSubjectItem[];
 }
+
+const DEFAULT_GRADING_SCALE: GradingScaleItem[] = [
+  { grade: 'A+', min_percentage: 90, max_percentage: 100 },
+  { grade: 'A', min_percentage: 80, max_percentage: 89 },
+  { grade: 'B+', min_percentage: 70, max_percentage: 79 },
+  { grade: 'B', min_percentage: 60, max_percentage: 69 },
+  { grade: 'C', min_percentage: 50, max_percentage: 59 },
+  { grade: 'D', min_percentage: 35, max_percentage: 49 },
+  { grade: 'F', min_percentage: 0, max_percentage: 34 },
+];
 
 export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const goHome = useBackToHome(navigation, 'Teacher');
@@ -53,6 +67,8 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
   const { activeYear } = useAcademic();
 
   const [exams, setExams] = useState<ExamItem[]>([]);
+  const [terms, setTerms] = useState<AcademicTermItem[]>([]);
+  const [selectedTermId, setSelectedTermId] = useState<number | 'ALL'>('ALL');
   const [selectedExam, setSelectedExam] = useState<GroupedExam | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<ExamSubjectItem | null>(null);
   const [marksList, setMarksList] = useState<StudentExamMarkItem[]>([]);
@@ -60,21 +76,26 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
   const [isLoadingMarks, setIsLoadingMarks] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [examModalVisible, setExamModalVisible] = useState(false);
+  const [gradePickerStudent, setGradePickerStudent] = useState<StudentExamMarkItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   const teacherId = (user as any)?.teacher_id || user?.id || 2;
 
-  // Load Exams for active academic year & teacher
+  // Load Exams & Terms for active academic year & teacher
   const loadExams = useCallback(async () => {
     setIsLoading(true);
     try {
       const yearId = activeYear?.academic_year_id || 6;
-      const data = await resultService.getExams({
-        academic_year_id: yearId,
-        teacher_id: teacherId,
-      });
+      const [data, termData] = await Promise.all([
+        resultService.getExams({
+          academic_year_id: yearId,
+          teacher_id: teacherId,
+        }),
+        resultService.getTerms(yearId).catch(() => []),
+      ]);
 
       setExams(data);
+      setTerms(Array.isArray(termData) ? termData : []);
     } catch (err) {
       console.warn('[TeacherResultsScreen] Load exams error:', err);
     } finally {
@@ -90,8 +111,10 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
   const groupedExams = useMemo(() => {
     const map = new Map<string, GroupedExam>();
 
-    exams.forEach((ex) => {
-      const key = `${ex.academic_set_id || 0}_${ex.exam_name}`;
+    exams
+      .filter((ex) => selectedTermId === 'ALL' || ex.term_id === selectedTermId)
+      .forEach((ex) => {
+      const key = `${ex.academic_set_id || 0}_${ex.exam_name}_${ex.term_id || 0}`;
       if (!map.has(key)) {
         map.set(key, {
           key,
@@ -101,23 +124,37 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
           section: ex.section,
           set_name: ex.set_name || (ex.section ? `${ex.class_name || ''} - ${ex.section}` : ex.class_name),
           academic_set_id: ex.academic_set_id,
+          term_id: ex.term_id,
+          term_name: ex.term_name,
+          enable_grading: Boolean(ex.enable_grading),
+          grading_scale: Array.isArray(ex.grading_scale) ? ex.grading_scale : null,
           exam_date: ex.exam_date,
           subjects: [],
         });
       }
 
       const group = map.get(key)!;
+      if (ex.enable_grading) group.enable_grading = true;
+      if (Array.isArray(ex.grading_scale) && ex.grading_scale.length > 0 && !group.grading_scale) {
+        group.grading_scale = ex.grading_scale;
+      }
       const subList: ExamSubjectItem[] = Array.isArray(ex.subjects) && ex.subjects.length > 0
         ? ex.subjects
         : [
             {
               exam_id: ex.exam_id,
               subject_name: ex.subject_name,
+              subject_type: ex.subject_type || 'MAIN',
               teacher_id: ex.teacher_id,
               teacher_name: ex.teacher_name,
               max_marks: ex.max_marks || 100,
               passing_marks: ex.passing_marks || 35,
               exam_date: ex.exam_date,
+              term_id: ex.term_id,
+              term_name: ex.term_name,
+              enable_grading: ex.enable_grading,
+              grading_scale: ex.grading_scale || null,
+              is_published: ex.is_published,
               status: ex.status,
               evaluated_count: ex.evaluated_count || 0,
               total_students_count: ex.total_students_count || 0,
@@ -133,18 +170,39 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
     });
 
     return Array.from(map.values());
-  }, [exams]);
+  }, [exams, selectedTermId]);
+
+  const gradingEnabled = Boolean(selectedSubject?.enable_grading ?? selectedExam?.enable_grading);
+  const activeScale = useMemo(() => {
+    const s = selectedSubject?.grading_scale || selectedExam?.grading_scale;
+    return Array.isArray(s) && s.length > 0 ? s : DEFAULT_GRADING_SCALE;
+  }, [selectedSubject, selectedExam]);
+
+  const computeGrade = useCallback(
+    (score: number, max: number) => {
+      if (!gradingEnabled) return '';
+      const pct = max > 0 ? (score / max) * 100 : 0;
+      const sorted = [...activeScale].sort((a, b) => Number(b.min_percentage) - Number(a.min_percentage));
+      for (const item of sorted) {
+        if (pct >= Number(item.min_percentage)) return item.grade;
+      }
+      return sorted[sorted.length - 1]?.grade || 'F';
+    },
+    [gradingEnabled, activeScale]
+  );
 
   // Set default selected exam & subject once groupedExams are loaded
   useEffect(() => {
-    if (groupedExams.length > 0 && !selectedExam) {
+    if (groupedExams.length > 0 && (!selectedExam || !groupedExams.some((g) => g.key === selectedExam.key))) {
       const first = groupedExams[0];
       setSelectedExam(first);
       if (first.subjects.length > 0) {
-        // Prefer assigned subject if available
         const assigned = first.subjects.find((s) => s.is_assigned_to_teacher !== false) || first.subjects[0];
         setSelectedSubject(assigned);
       }
+    } else if (groupedExams.length === 0) {
+      setSelectedExam(null);
+      setSelectedSubject(null);
     }
   }, [groupedExams, selectedExam]);
 
@@ -188,9 +246,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
     setMarksList((prev) =>
       prev.map((m) => {
         if (m.student_id === studentId) {
-          const pct = (validScore / max) * 100;
-          const grade =
-            pct >= 90 ? 'A+' : pct >= 75 ? 'A' : pct >= 60 ? 'B' : pct >= 35 ? 'C' : 'F';
+          const grade = gradingEnabled ? computeGrade(validScore, max) : '';
           return {
             ...m,
             scored_marks: validScore,
@@ -201,6 +257,14 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
         return m;
       })
     );
+  };
+
+  const handleSelectGrade = (studentId: number, grade: string) => {
+    if (!isAssigned || !gradingEnabled) return;
+    setMarksList((prev) =>
+      prev.map((m) => (m.student_id === studentId ? { ...m, grade } : m))
+    );
+    setGradePickerStudent(null);
   };
 
   // Toggle student absent status
@@ -244,7 +308,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
           student_id: m.student_id,
           scored_marks: m.scored_marks,
           is_absent: !!m.is_absent,
-          grade: m.grade || 'A',
+          grade: m.is_absent ? 'AB' : gradingEnabled ? m.grade || computeGrade(m.scored_marks, selectedSubject.max_marks || 100) : '',
           remarks: m.remarks || '',
         })),
       });
@@ -265,7 +329,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
     }
   };
 
-  // Publish Marks
+  // Publish Marks / Exam
   const handlePublishMarks = async () => {
     if (!selectedSubject) return;
     if (!isAssigned) {
@@ -275,18 +339,37 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
 
     setIsSaving(true);
     try {
-      await handleSaveMarks();
-      const pubRes = await resultService.publishExamMarks(selectedSubject.exam_id);
+      const saveRes = await resultService.saveStudentMarks({
+        exam_id: selectedSubject.exam_id,
+        teacher_id: teacherId,
+        marks: marksList.map((m) => ({
+          student_id: m.student_id,
+          scored_marks: m.scored_marks,
+          is_absent: !!m.is_absent,
+          grade: m.is_absent ? 'AB' : gradingEnabled ? m.grade || computeGrade(m.scored_marks, selectedSubject.max_marks || 100) : '',
+          remarks: m.remarks || '',
+        })),
+      });
+      if (saveRes?.success === false) {
+        throw new Error(saveRes?.message || 'Failed to save marks before publishing');
+      }
+
+      const pubRes = await resultService.publishExamMarks(
+        selectedSubject.exam_id,
+        true,
+        selectedExam?.academic_set_id,
+        selectedExam?.exam_name
+      );
       if (pubRes?.success === false) {
-        throw new Error(pubRes?.message || 'Failed to publish marks');
+        throw new Error(pubRes?.message || 'Failed to publish exam');
       }
       Alert.alert(
-        'Results Published',
-        `Marks for ${selectedExam?.exam_name} (${selectedSubject.subject_name}) are published and accessible to parents and students.`
+        'Exam Published',
+        `Exam results for ${selectedExam?.exam_name} have been published and parents have been notified.`
       );
       loadExams();
     } catch (err: any) {
-      Alert.alert('Publish Failed', err.message || 'Unable to publish marks.');
+      Alert.alert('Publish Failed', err.message || 'Unable to publish exam.');
     } finally {
       setIsSaving(false);
     }
@@ -331,22 +414,54 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
           </View>
         </View>
 
+        {terms.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingTop: 10 }}
+          >
+            <TouchableOpacity
+              style={[styles.subjectChip, selectedTermId === 'ALL' && styles.subjectChipSelected]}
+              onPress={() => setSelectedTermId('ALL')}
+            >
+              <Text style={[styles.subjectChipText, selectedTermId === 'ALL' && styles.subjectChipTextSelected]}>
+                All Terms
+              </Text>
+            </TouchableOpacity>
+            {terms.map((t) => (
+              <TouchableOpacity
+                key={t.term_id}
+                style={[styles.subjectChip, selectedTermId === t.term_id && styles.subjectChipSelected]}
+                onPress={() => setSelectedTermId(t.term_id)}
+              >
+                <Text style={[styles.subjectChipText, selectedTermId === t.term_id && styles.subjectChipTextSelected]}>
+                  {t.term_name}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
+
         {selectedExam && (
           <View style={styles.examMetaBar}>
+            {selectedExam.term_name ? (
+              <View style={styles.metaBadge}>
+                <Ionicons name="bookmark-outline" size={12} color={colors.primary} style={{ marginRight: 4 }} />
+                <Text style={styles.metaBadgeText}>{selectedExam.term_name}</Text>
+              </View>
+            ) : null}
             <View style={styles.metaBadge}>
               <Ionicons name="school-outline" size={12} color={colors.primary} style={{ marginRight: 4 }} />
               <Text style={styles.metaBadgeText}>{selectedExam.set_name}</Text>
             </View>
             <View style={styles.metaBadge}>
+              <Ionicons name="ribbon-outline" size={12} color={colors.primary} style={{ marginRight: 4 }} />
+              <Text style={styles.metaBadgeText}>{gradingEnabled ? 'Grading On' : 'Marks Only'}</Text>
+            </View>
+            <View style={styles.metaBadge}>
               <Ionicons name="layers-outline" size={12} color={colors.primary} style={{ marginRight: 4 }} />
               <Text style={styles.metaBadgeText}>{selectedExam.subjects.length} Subjects</Text>
             </View>
-            {selectedExam.exam_date ? (
-              <View style={styles.metaBadge}>
-                <Ionicons name="calendar-outline" size={12} color={colors.primary} style={{ marginRight: 4 }} />
-                <Text style={styles.metaBadgeText}>{selectedExam.exam_date}</Text>
-              </View>
-            ) : null}
           </View>
         )}
       </View>
@@ -390,7 +505,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
                       !hasAccess && styles.subjectChipTextRestricted,
                     ]}
                   >
-                    {sub.subject_name}
+                    {sub.subject_name}{sub.subject_type === 'CO_SCHOLASTIC' ? ' (Co-Sch)' : ''}
                   </Text>
                   {!hasAccess && (
                     <Text style={[styles.lockTag, isSelected && { color: '#FEE2E2' }]}>
@@ -492,10 +607,18 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
                   <Text style={styles.scoreMax}>/{selectedSubject?.max_marks || 100}</Text>
                 </View>
 
-                {/* Grade Badge */}
-                <View style={styles.gradeBadge}>
-                  <Text style={styles.gradeBadgeText}>{item.is_absent ? 'AB' : item.grade || 'A'}</Text>
-                </View>
+                {/* Grade Badge / Picker (only when grading is enabled) */}
+                {gradingEnabled && (
+                  <TouchableOpacity
+                    style={[styles.gradeBadge, !isAssigned && styles.btnDisabled]}
+                    onPress={() => isAssigned && !item.is_absent && setGradePickerStudent(item)}
+                    disabled={!isAssigned || item.is_absent}
+                  >
+                    <Text style={styles.gradeBadgeText}>
+                      {item.is_absent ? 'AB' : item.grade || computeGrade(item.scored_marks, selectedSubject?.max_marks || 100) || 'A'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
           )}
@@ -521,9 +644,57 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
           activeOpacity={0.8}
         >
           <Ionicons name="checkmark-done" size={18} color={colors.white} style={{ marginRight: 6 }} />
-          <Text style={styles.btnText}>Publish Marks</Text>
+          <Text style={styles.btnText}>Publish Exam</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Grade Selection Modal when Grading is enabled */}
+      <Modal
+        visible={Boolean(gradePickerStudent)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setGradePickerStudent(null)}
+      >
+        <TouchableOpacity
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center', padding: 24 }}
+          activeOpacity={1}
+          onPress={() => setGradePickerStudent(null)}
+        >
+          <View style={{ backgroundColor: '#fff', borderRadius: 14, padding: 18, width: '100%', maxWidth: 320 }}>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text, marginBottom: 4 }}>
+              Select Grade
+            </Text>
+            <Text style={{ fontSize: 13, color: colors.textMuted, marginBottom: 14 }}>
+              {gradePickerStudent?.student_name}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+              {activeScale.map((g) => (
+                <TouchableOpacity
+                  key={g.grade}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: gradePickerStudent?.grade === g.grade ? colors.primary : '#CBD5E1',
+                    backgroundColor: gradePickerStudent?.grade === g.grade ? colors.primary : '#F8FAFC',
+                  }}
+                  onPress={() => gradePickerStudent && handleSelectGrade(gradePickerStudent.student_id, g.grade)}
+                >
+                  <Text
+                    style={{
+                      fontWeight: '700',
+                      color: gradePickerStudent?.grade === g.grade ? '#fff' : colors.text,
+                    }}
+                  >
+                    {g.grade} ({g.min_percentage}-{g.max_percentage}%)
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
 
       {/* Exam Selection Modal (Each unique exam listed once) */}
       <Modal

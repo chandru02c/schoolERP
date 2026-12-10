@@ -43,9 +43,37 @@ export interface AcademicSet {
   enrolled_students?: EnrolledStudent[];
 }
 
+export type SubjectType = 'MAIN' | 'CO_SCHOLASTIC';
+
+export interface GradingScaleItem {
+  grade: string;
+  min_percentage: number;
+  max_percentage: number;
+  description?: string;
+}
+
+export interface AcademicTerm {
+  term_id: number;
+  org_id: number;
+  academic_year_id: number;
+  year_name?: string;
+  term_name: string;
+  term_code?: string;
+  display_order?: number;
+  start_date?: string;
+  end_date?: string;
+  description?: string;
+  status: 'ACTIVE' | 'INACTIVE';
+  is_active: boolean;
+  exams_count?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface ClassSubject {
   subject_name: string;
   subject_code?: string;
+  subject_type?: SubjectType;
   teacher_id?: number;
   teacher_name?: string;
   periods_per_week?: number;
@@ -116,22 +144,60 @@ export interface AcademicExam {
   exam_id: number;
   org_id: number;
   academic_year_id: number;
+  term_id?: number | null;
+  term_name?: string | null;
   academic_set_id: number;
   class_name?: string;
   section?: string;
   set_name?: string;
   subject_name: string;
+  subject_type?: SubjectType;
   teacher_id: number;
   teacher_name?: string;
   exam_name: string;
-  exam_type: 'OFFLINE' | 'ONLINE' | 'PRACTICAL' | 'ORAL' | 'ASSIGNMENT';
+  exam_type: 'OFFLINE' | 'ONLINE' | 'PRACTICAL' | 'ORAL' | 'ASSIGNMENT' | 'UNIT_TEST' | 'MID_TERM' | 'FINAL_EXAM' | 'CUSTOM';
   exam_date: string;
   max_marks: number;
   passing_marks: number;
+  enable_grading?: boolean;
+  grading_scale?: GradingScaleItem[] | null;
+  is_published?: boolean;
   status: 'SCHEDULED' | 'COMPLETED' | 'EVALUATED' | 'PUBLISHED' | 'CANCELLED';
   evaluated_count?: number;
   total_students_count?: number;
   created_at?: string;
+}
+
+export interface ReportCardItem {
+  report_card_id: number;
+  org_id: number;
+  academic_year_id: number;
+  year_name?: string;
+  term_id: number;
+  term_name?: string;
+  academic_set_id: number;
+  class_id: number;
+  class_name?: string;
+  section: string;
+  student_id: number;
+  student_code?: string;
+  registration_no?: string;
+  roll_number?: string;
+  student_name: string;
+  total_max_marks: number;
+  total_obtained_marks: number;
+  percentage: number;
+  overall_grade?: string;
+  class_rank?: number;
+  total_working_days: number;
+  present_days: number;
+  absent_days: number;
+  attendance_percentage: number;
+  report_data: any;
+  status: 'GENERATED' | 'PUBLISHED';
+  is_published: boolean;
+  generated_at?: string;
+  published_at?: string;
 }
 
 export interface StudentExamMark {
@@ -221,6 +287,7 @@ export interface AcademicState {
   years: AcademicYear[];
   activeYear: AcademicYear | null;
   selectedYearId: number | null;
+  terms: AcademicTerm[];
   sets: AcademicSet[];
   currentSetDetails: AcademicSet | null;
   enrolledStudents: EnrolledStudent[];

@@ -439,33 +439,45 @@ export const teacherApiService = {
   },
 
   // ── Students ──
-  getStudents: async (params?: { class_name?: string; section?: string; search?: string }): Promise<TeacherStudent[]> => {
+  getStudents: async (params?: {
+    class_name?: string;
+    section?: string;
+    search?: string;
+    teacherId?: string | number;
+    academicYearId?: number;
+  }): Promise<TeacherStudent[]> => {
     try {
       const orgId = getOrgId();
+      const resolvedTeacherId = resolvePositiveTeacherId(params?.teacherId);
       const res = await apiClient.get<any>('/academic', {
-        params: { action: 'GET_ENROLLED_STUDENTS', org_id: orgId },
+        params: {
+          action: 'GET_ENROLLED_STUDENTS',
+          org_id: orgId,
+          ...(resolvedTeacherId && { teacher_id: resolvedTeacherId }),
+          ...(params?.academicYearId && { academic_year_id: params.academicYearId }),
+        },
         headers: { org_id: String(orgId) },
       });
-      if (res.data?.success && Array.isArray(res.data.data) && res.data.data.length > 0) {
+      if (res.data?.success && Array.isArray(res.data.data)) {
         let mapped: TeacherStudent[] = res.data.data.map((s: any) => ({
           id: s.student_id,
           student_code: s.student_code || s.registration_no || `STU-${s.student_id}`,
           first_name: s.student_name ? s.student_name.split(' ')[0] : 'Student',
           last_name: s.student_name ? s.student_name.split(' ').slice(1).join(' ') : '',
-          class_name: s.class_name || 'Class 10',
-          section: s.section || 'A',
+          class_name: s.class_name || '',
+          section: s.section || '',
           roll_no: s.roll_number || String(s.student_id),
-          gender: s.gender || 'Male',
-          dob: s.dob || '2010-01-01',
-          blood_group: 'B+',
-          attendance_percentage: 95,
-          overall_grade: 'A',
-          parent_name: s.parent_name || 'Guardian',
+          gender: s.gender || 'N/A',
+          dob: s.dob || '',
+          blood_group: s.blood_group || '',
+          attendance_percentage: Number(s.attendance_percentage ?? 0),
+          overall_grade: s.overall_grade || '—',
+          parent_name: s.parent_name || s.father_name || 'Guardian',
           parent_relation: 'Parent',
-          parent_phone: s.contact_number || '+91 98765 43210',
-          parent_email: 'parent@example.com',
-          address: 'City',
-          emergency_contact: s.contact_number || '+91 98765 43210',
+          parent_phone: s.contact_number || '',
+          parent_email: s.parent_email || '',
+          address: s.address || '',
+          emergency_contact: s.contact_number || '',
         }));
 
         if (params?.class_name) {
@@ -480,32 +492,16 @@ export const teacherApiService = {
             s.first_name.toLowerCase().includes(q) ||
             s.last_name.toLowerCase().includes(q) ||
             s.student_code.toLowerCase().includes(q) ||
-            s.roll_no.includes(q)
+            s.roll_no.toLowerCase().includes(q)
           );
         }
         return mapped;
       }
+      return [];
     } catch (e) {
-      console.warn('Could not fetch students from backend, falling back to mock dataset', e);
+      console.warn('Could not fetch students from backend', e);
+      return [];
     }
-
-    let result = [...initialStudents];
-    if (params?.class_name) {
-      result = result.filter(s => s.class_name.toLowerCase() === params.class_name?.toLowerCase());
-    }
-    if (params?.section) {
-      result = result.filter(s => s.section.toLowerCase() === params.section?.toLowerCase());
-    }
-    if (params?.search) {
-      const q = params.search.toLowerCase();
-      result = result.filter(s =>
-        s.first_name.toLowerCase().includes(q) ||
-        s.last_name.toLowerCase().includes(q) ||
-        s.student_code.toLowerCase().includes(q) ||
-        s.roll_no.includes(q)
-      );
-    }
-    return result;
   },
 
   getStudentDetails: async (studentId: number): Promise<TeacherStudent | undefined> => {
@@ -680,18 +676,23 @@ export const teacherApiService = {
           set_name: ex.set_name,
           academic_set_id: ex.academic_set_id,
           academic_year_id: ex.academic_year_id,
+          term_id: ex.term_id,
+          term_name: ex.term_name,
           subject: ex.subject_name,
+          subject_type: ex.subject_type || 'MAIN',
           date: ex.exam_date,
           start_time: '09:00 AM',
           end_time: '12:00 PM',
           max_marks: Number(ex.max_marks) || 100,
           pass_marks: Number(ex.passing_marks) || 35,
           room_no: 'Room 204',
+          enable_grading: Boolean(ex.enable_grading),
+          grading_scale: Array.isArray(ex.grading_scale) ? ex.grading_scale : null,
           status: ex.status,
           teacher_id: ex.teacher_id,
           teacher_name: ex.teacher_name,
           is_assigned_to_teacher: ex.is_assigned_to_teacher,
-          is_published: ex.status === 'EVALUATED' || ex.status === 'COMPLETED' || ex.status === 'PUBLISHED',
+          is_published: ex.status === 'PUBLISHED' || Boolean(ex.is_published),
           subjects: Array.isArray(ex.subjects) ? ex.subjects : [],
           evaluated_count: ex.evaluated_count,
           total_students_count: ex.total_students_count,
@@ -731,7 +732,7 @@ export const teacherApiService = {
         max_marks: examMaxMarks,
         is_absent: isAbsent,
         has_marks: Boolean(st.has_marks),
-        grade: isAbsent ? 'AB' : (st.grade || 'A'),
+        grade: isAbsent ? 'AB' : (st.grade || ''),
         remarks: st.remarks || '',
       };
     });
@@ -769,7 +770,12 @@ export const teacherApiService = {
     return true;
   },
 
-  publishExamResults: async (examId: number): Promise<boolean> => {
+  publishExamResults: async (
+    examId: number,
+    publishAllSubjects = true,
+    academicSetId?: number,
+    examName?: string
+  ): Promise<boolean> => {
     const orgId = getOrgId();
     const res = await apiClient.post<any>(
       '/academic',
@@ -777,6 +783,9 @@ export const teacherApiService = {
         action: 'PUBLISH_EXAM_MARKS',
         org_id: Number(orgId),
         exam_id: Number(examId),
+        publish_all_subjects: publishAllSubjects,
+        ...(academicSetId && { academic_set_id: Number(academicSetId) }),
+        ...(examName && { exam_name: examName }),
       },
       {
         headers: { org_id: String(orgId) },

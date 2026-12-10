@@ -88,6 +88,14 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
         date: item.metadata?.attendance_date,
       });
     } else if (
+      targetScreen === 'ParentReportCards' ||
+      notifType.includes('REPORT_CARD')
+    ) {
+      navigation.navigate('ParentReportCards', {
+        term_id: item.metadata?.term_id,
+        student_id: item.metadata?.student_id,
+      });
+    } else if (
       targetScreen === 'ParentResults' ||
       notifType.includes('MARK') ||
       notifType.includes('RESULT') ||
@@ -126,6 +134,9 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
     const combined = `${type || ''} ${notifType || ''}`.toUpperCase();
     if (combined.includes('ABSENT') || combined.includes('ATTEND')) {
       return { name: 'calendar' as const, color: '#DC2626', bg: '#FEE2E2' };
+    }
+    if (combined.includes('REPORT_CARD')) {
+      return { name: 'document-text' as const, color: '#7C3AED', bg: '#F5F3FF' };
     }
     if (combined.includes('MARK') || combined.includes('RESULT') || combined.includes('EXAM')) {
       return { name: 'trophy' as const, color: '#D97706', bg: '#FEF3C7' };

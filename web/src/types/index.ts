@@ -14,6 +14,10 @@ export interface OrganizationData {
   organization_name: string;
   organization_type?: string;
   logo_url?: string;
+  organization_logo_url?: string;
+  school_image_url?: string;
+  affiliation_name?: string;
+  affiliation_number?: string;
   status?: string;
   contact_person?: string;
   email?: string;

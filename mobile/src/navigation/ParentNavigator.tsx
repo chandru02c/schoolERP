@@ -19,6 +19,7 @@ import ParentCalendarScreen from '../screens/parent/ParentCalendarScreen';
 import ParentProfileScreen from '../screens/parent/ParentProfileScreen';
 import ParentAttendanceScreen from '../screens/parent/ParentAttendanceScreen';
 import ParentResultScreen from '../screens/parent/ParentResultScreen';
+import ParentReportCardsScreen from '../screens/parent/ParentReportCardsScreen';
 import ParentNotificationScreen from '../screens/parent/ParentNotificationScreen';
 import ParentEventsScreen from '../screens/parent/ParentEventsScreen';
 import ParentStudentDetailScreen from '../screens/parent/ParentStudentDetailScreen';
@@ -111,6 +112,7 @@ export const ParentNavigator: React.FC = () => {
       <Stack.Screen name="ParentAttendance" component={ParentAttendanceScreen} />
       <Stack.Screen name="ParentTimetable" component={ParentTimetableScreen} />
       <Stack.Screen name="ParentResults" component={ParentResultScreen} />
+      <Stack.Screen name="ParentReportCards" component={ParentReportCardsScreen} />
       <Stack.Screen name="ParentFees" component={ParentFeesScreen} />
       <Stack.Screen name="ParentNotifications" component={ParentNotificationScreen} />
       <Stack.Screen name="ParentEvents" component={ParentEventsScreen} />

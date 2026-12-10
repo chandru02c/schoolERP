@@ -24,6 +24,8 @@ import { useUser } from '../../context/UserContext';
 import { useBackToHome } from '../../hooks/useBackToHome';
 import { colors } from '../../theme';
 import { feesService, ParentFeePaymentItem, ParentStudentFeeData } from '../../services/feesService';
+import { amountToIndianWords, exportOrShareFeeReceipt } from '../../utils/feeReceiptHtml';
+import { useAuth } from '../../context/AuthContext';
 
 const formatCurrency = (val?: number | null) =>
   `₹${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -67,6 +69,10 @@ const formatPaymentType = (paymentType: string) => {
 
 export const ParentFeesScreen = ({ navigation, route }: any) => {
   const goHome = useBackToHome(navigation, 'Parent');
+  const { user } = useAuth();
+  const orgFallback = user
+    ? { org_id: Number(user.org_id || 0) || undefined, organization_name: user.organization_name || user.org_name }
+    : undefined;
   const { selectedChild, childrenList, setSelectedChild } = useUser();
 
   const routeStudentId = route?.params?.studentId || route?.params?.student_id;
@@ -80,6 +86,7 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
     routeStudentId ? Number(routeStudentId) : selectedChild?.student_id ? Number(selectedChild.student_id) : null
   );
   const [previewSlip, setPreviewSlip] = useState<{ url: string; title: string } | null>(null);
+  const [selectedReceipt, setSelectedReceipt] = useState<ParentFeePaymentItem | null>(null);
 
   const loadFees = useCallback(async () => {
     try {
@@ -301,8 +308,29 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
                 ) : null}
               </View>
 
-              {/* Fee Breakdown */}
-              {activeFeeData.fee_breakdown && (
+              {/* Class Fee Breakdown (Itemized Fee Structure or Legacy Buckets) */}
+              {(activeFeeData.fee_items && activeFeeData.fee_items.length > 0) ? (
+                <View style={styles.sectionCard}>
+                  <Text style={styles.cardHeading}>Class Fee Structure ({activeFeeData.class_name})</Text>
+                  {activeFeeData.fee_items.map((item, idx) => (
+                    <View key={item.fee_item_id || idx} style={styles.breakdownRow}>
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text style={styles.breakdownLabel}>
+                          {item.fee_name} ({item.fee_category})
+                        </Text>
+                        {(item.due_date || item.notes) && (
+                          <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>
+                            {item.due_date ? `Due: ${formatDate(item.due_date)}` : ''}
+                            {item.due_date && item.notes ? ' • ' : ''}
+                            {item.notes || ''}
+                          </Text>
+                        )}
+                      </View>
+                      <Text style={styles.breakdownVal}>{formatCurrency(item.amount)}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : activeFeeData.fee_breakdown ? (
                 <View style={styles.sectionCard}>
                   <Text style={styles.cardHeading}>Class Fee Breakdown ({activeFeeData.class_name})</Text>
                   {[
@@ -320,7 +348,7 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
                       </View>
                     ))}
                 </View>
-              )}
+              ) : null}
 
               {/* Uploaded Payment Slips Quick Section */}
               {activeFeeData.uploaded_slips.length > 0 && (
@@ -365,14 +393,16 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
                     <View key={pay.payment_id} style={styles.historyItem}>
                       <View style={styles.historyTop}>
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.historyType}>{formatPaymentType(pay.payment_type)}</Text>
+                          <Text style={styles.historyType}>
+                            {pay.particulars || formatPaymentType(pay.payment_type)}
+                          </Text>
                           <Text style={styles.historyMeta}>
                             {formatDate(pay.payment_date)} • {pay.payment_mode}
                           </Text>
                         </View>
                         <View style={{ alignItems: 'flex-end' }}>
                           <Text style={styles.historyAmount}>{formatCurrency(pay.paid_amount)}</Text>
-                          <Text style={styles.receiptTag}>{pay.receipt_no}</Text>
+                          <Text style={styles.receiptTag}>#{pay.receipt_no}</Text>
                         </View>
                       </View>
 
@@ -380,17 +410,26 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
                         <Text style={styles.historyRemarks}>Remarks: {pay.remarks}</Text>
                       ) : null}
 
-                      {pay.receipt_url ? (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
                         <TouchableOpacity
-                          style={styles.viewSlipBtn}
-                          onPress={() => handleOpenSlip(pay.receipt_url, pay.receipt_file_name || pay.receipt_no)}
+                          style={[styles.viewSlipBtn, { marginTop: 0 }]}
+                          onPress={() => setSelectedReceipt(pay)}
                         >
-                          <Ionicons name="receipt-outline" size={15} color={colors.primary} />
-                          <Text style={styles.viewSlipText}>
-                            View Fee Slip ({pay.receipt_file_name || 'Receipt'})
-                          </Text>
+                          <Ionicons name="document-text-outline" size={15} color={colors.primary} />
+                          <Text style={styles.viewSlipText}>View Receipt PDF</Text>
                         </TouchableOpacity>
-                      ) : null}
+                        {pay.receipt_url ? (
+                          <TouchableOpacity
+                            style={[styles.viewSlipBtn, { marginTop: 0 }]}
+                            onPress={() => handleOpenSlip(pay.receipt_url, pay.receipt_file_name || pay.receipt_no)}
+                          >
+                            <Ionicons name="receipt-outline" size={15} color={colors.primary} />
+                            <Text style={styles.viewSlipText}>
+                              Uploaded Slip
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
                     </View>
                   ))
                 )}
@@ -432,6 +471,124 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
             >
               <Text style={styles.modalOpenBtnText}>Open in Browser</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Branded Fee Receipt Preview & Export Modal */}
+      <Modal
+        visible={Boolean(selectedReceipt && activeFeeData)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedReceipt(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                Fee Receipt #{selectedReceipt?.receipt_no || ''}
+              </Text>
+              <TouchableOpacity onPress={() => setSelectedReceipt(null)}>
+                <Ionicons name="close" size={24} color={colors.textDark} />
+              </TouchableOpacity>
+            </View>
+
+            {selectedReceipt && activeFeeData ? (
+              <ScrollView style={{ maxHeight: 420 }}>
+                <View style={{ borderWidth: 1.5, borderColor: '#111827', padding: 12, borderRadius: 4, backgroundColor: '#fff' }}>
+                  <Text style={{ textAlign: 'center', fontSize: 15, fontWeight: '800', color: '#111827' }}>
+                    {String(
+                      activeFeeData.organization?.organization_name ||
+                        orgFallback?.organization_name ||
+                        'School ERP Academy'
+                    ).toUpperCase()}
+                  </Text>
+                  <Text style={{ textAlign: 'center', fontSize: 11, fontWeight: '700', marginTop: 4, marginBottom: 10 }}>
+                    FEES RECEIPT {activeFeeData.year_name || yearName}
+                  </Text>
+
+                  <View style={{ gap: 3, marginBottom: 10 }}>
+                    <Text style={{ fontSize: 12 }}>
+                      <Text style={{ fontWeight: '700' }}>Receipt No.: </Text>{selectedReceipt.receipt_no}
+                    </Text>
+                    <Text style={{ fontSize: 12 }}>
+                      <Text style={{ fontWeight: '700' }}>Admission No.: </Text>{activeFeeData.admission_number || '—'}
+                    </Text>
+                    <Text style={{ fontSize: 12 }}>
+                      <Text style={{ fontWeight: '700' }}>Student Name: </Text>{activeFeeData.student_name}
+                    </Text>
+                    <Text style={{ fontSize: 12 }}>
+                      <Text style={{ fontWeight: '700' }}>Father's Name: </Text>{activeFeeData.father_name || '—'}
+                    </Text>
+                    <Text style={{ fontSize: 12 }}>
+                      <Text style={{ fontWeight: '700' }}>Grade: </Text>{activeFeeData.class_name} {activeFeeData.section}
+                    </Text>
+                    <Text style={{ fontSize: 12 }}>
+                      <Text style={{ fontWeight: '700' }}>Date of Pay: </Text>{formatDate(selectedReceipt.payment_date)}
+                    </Text>
+                  </View>
+
+                  <View style={{ borderWidth: 1, borderColor: '#111827', padding: 8, marginBottom: 8 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <Text style={{ fontWeight: '700', fontSize: 12 }}>Particulars</Text>
+                      <Text style={{ fontWeight: '700', fontSize: 12 }}>Amount Paid</Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <Text style={{ fontSize: 12, flex: 1 }}>
+                        1. {selectedReceipt.particulars || formatPaymentType(selectedReceipt.payment_type)}
+                      </Text>
+                      <Text style={{ fontSize: 12, fontWeight: '700' }}>
+                        Rs. {Number(selectedReceipt.paid_amount || 0).toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                    <View style={{ borderTopWidth: 1, borderTopColor: '#111827', paddingTop: 4, flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={{ fontWeight: '800', fontSize: 12 }}>Grand Total</Text>
+                      <Text style={{ fontWeight: '800', fontSize: 12 }}>
+                        Rs. {Number(selectedReceipt.paid_amount || 0).toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={{ borderWidth: 1, borderColor: '#111827', padding: 8, marginBottom: 14 }}>
+                    <Text style={{ fontSize: 11.5 }}>
+                      <Text style={{ fontWeight: '700' }}>Amount in Words: </Text>
+                      {amountToIndianWords(selectedReceipt.paid_amount)}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, marginTop: 4 }}>
+                      <Text style={{ fontWeight: '700' }}>Due Amount: </Text>
+                      Rs. {Number(selectedReceipt.balance_after_payment ?? activeFeeData.balance_amount ?? 0).toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+
+                  <Text style={{ textAlign: 'right', fontSize: 11.5, fontWeight: '700', marginTop: 12 }}>
+                    Authorised Signatory
+                  </Text>
+                </View>
+              </ScrollView>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <TouchableOpacity
+                style={[styles.modalOpenBtn, { flex: 1, marginTop: 0 }]}
+                onPress={() => {
+                  if (selectedReceipt && activeFeeData) {
+                    exportOrShareFeeReceipt(selectedReceipt, activeFeeData, 'download', orgFallback as any);
+                  }
+                }}
+              >
+                <Text style={styles.modalOpenBtnText}>Download PDF</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalOpenBtn, { flex: 1, marginTop: 0, backgroundColor: '#0D9488' }]}
+                onPress={() => {
+                  if (selectedReceipt && activeFeeData) {
+                    exportOrShareFeeReceipt(selectedReceipt, activeFeeData, 'share', orgFallback as any);
+                  }
+                }}
+              >
+                <Text style={styles.modalOpenBtnText}>Share Receipt</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>

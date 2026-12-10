@@ -282,7 +282,19 @@ BEGIN
           AND e.is_deleted = FALSE
           AND (v_target_year_id IS NULL OR e.academic_year_id = v_target_year_id)
           AND (p_academic_set_id IS NULL OR e.academic_set_id = p_academic_set_id)
-          AND (p_student_id IS NULL OR e.student_id = p_student_id);
+          AND (p_student_id IS NULL OR e.student_id = p_student_id)
+          AND (
+              p_teacher_id IS NULL
+              OR s.class_teacher_id = p_teacher_id
+              OR EXISTS (
+                  SELECT 1 FROM school.subject_teacher_assignment sta
+                  WHERE sta.org_id = p_org_id
+                    AND sta.academic_set_id = s.academic_set_id
+                    AND sta.teacher_id = p_teacher_id
+                    AND sta.is_deleted = FALSE
+                    AND COALESCE(UPPER(sta.status), 'ACTIVE') = 'ACTIVE'
+              )
+          );
 
         RETURN jsonb_build_object(
             'success', TRUE,
@@ -456,11 +468,17 @@ BEGIN
                 ex.exam_id,
                 ex.org_id,
                 ex.academic_year_id,
+                ex.term_id,
+                t.term_name,
                 ex.academic_set_id,
                 ex.exam_name,
                 ex.exam_type,
                 ex.exam_date,
                 ex.subject_name,
+                COALESCE(ex.subject_type, 'MAIN') AS subject_type,
+                COALESCE(ex.enable_grading, FALSE) AS enable_grading,
+                ex.grading_scale,
+                COALESCE(ex.is_published, ex.status = 'PUBLISHED') AS is_published,
                 ex.teacher_id,
                 COALESCE(td.full_name, TRIM(CONCAT(COALESCE(td.first_name, ''), ' ', COALESCE(td.last_name, '')))) AS teacher_name,
                 ex.max_marks,
@@ -489,12 +507,15 @@ BEGIN
                 ex.created_at
             FROM school.academic_exam ex
             JOIN school.academic_set s ON ex.academic_set_id = s.academic_set_id AND ex.org_id = s.org_id
+            LEFT JOIN school.academic_term t ON ex.term_id = t.term_id AND ex.org_id = t.org_id AND t.is_deleted = FALSE
             LEFT JOIN school.class_master cm ON s.class_id = cm.class_id AND s.org_id = cm.org_id
             LEFT JOIN school.teacher_details td ON ex.teacher_id = td.teacher_id AND ex.org_id = td.org_id
             WHERE ex.org_id = p_org_id
               AND ex.is_deleted = FALSE
               AND (v_target_year_id IS NULL OR ex.academic_year_id = v_target_year_id)
               AND (p_academic_set_id IS NULL OR ex.academic_set_id = p_academic_set_id)
+              AND (NULLIF(p_params->>'term_id', '') IS NULL OR ex.term_id = (p_params->>'term_id')::BIGINT)
+              AND (COALESCE((p_params->>'published_only')::BOOLEAN, FALSE) = FALSE OR COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED')
               AND (
                   p_teacher_id IS NULL 
                   OR ex.teacher_id = p_teacher_id 
@@ -515,14 +536,19 @@ BEGIN
                 MIN(es.exam_id) AS exam_id,
                 es.org_id,
                 es.academic_year_id,
+                MAX(es.term_id) AS term_id,
+                MAX(es.term_name) AS term_name,
                 es.academic_set_id,
                 es.exam_name,
                 MIN(es.exam_type) AS exam_type,
                 MIN(es.exam_date) AS exam_date,
+                BOOL_OR(es.enable_grading) AS enable_grading,
+                (ARRAY_AGG(es.grading_scale) FILTER (WHERE es.grading_scale IS NOT NULL))[1] AS grading_scale,
+                BOOL_AND(es.is_published) AS is_published,
                 es.class_name,
                 es.section,
                 es.set_name,
-                MIN(es.status) AS status,
+                CASE WHEN BOOL_AND(es.is_published) THEN 'PUBLISHED' ELSE MIN(es.status) END AS status,
                 MAX(es.created_at) AS created_at,
                 MAX(es.total_students_count) AS total_students_count,
                 SUM(es.evaluated_count) AS evaluated_count,
@@ -531,6 +557,12 @@ BEGIN
                     jsonb_build_object(
                         'exam_id', es.exam_id,
                         'subject_name', es.subject_name,
+                        'subject_type', es.subject_type,
+                        'term_id', es.term_id,
+                        'term_name', es.term_name,
+                        'enable_grading', es.enable_grading,
+                        'grading_scale', es.grading_scale,
+                        'is_published', es.is_published,
                         'teacher_id', es.teacher_id,
                         'teacher_name', es.teacher_name,
                         'max_marks', es.max_marks,
@@ -550,6 +582,8 @@ BEGIN
                 'exam_id', ge.exam_id,
                 'org_id', ge.org_id,
                 'academic_year_id', ge.academic_year_id,
+                'term_id', ge.term_id,
+                'term_name', ge.term_name,
                 'academic_set_id', ge.academic_set_id,
                 'class_name', ge.class_name,
                 'section', ge.section,
@@ -558,6 +592,9 @@ BEGIN
                 'exam_name', ge.exam_name,
                 'exam_type', ge.exam_type,
                 'exam_date', ge.exam_date,
+                'enable_grading', ge.enable_grading,
+                'grading_scale', ge.grading_scale,
+                'is_published', ge.is_published,
                 'status', ge.status,
                 'evaluated_count', ge.evaluated_count,
                 'total_students_count', ge.total_students_count,
@@ -588,6 +625,12 @@ BEGIN
             'exam_id', ex.exam_id,
             'exam_name', ex.exam_name,
             'subject_name', ex.subject_name,
+            'subject_type', COALESCE(ex.subject_type, 'MAIN'),
+            'term_id', ex.term_id,
+            'term_name', t.term_name,
+            'enable_grading', COALESCE(ex.enable_grading, FALSE),
+            'grading_scale', ex.grading_scale,
+            'is_published', COALESCE(ex.is_published, ex.status = 'PUBLISHED'),
             'exam_type', ex.exam_type,
             'exam_date', ex.exam_date,
             'max_marks', ex.max_marks,
@@ -601,6 +644,7 @@ BEGIN
         INTO v_extra
         FROM school.academic_exam ex
         JOIN school.academic_set s ON ex.academic_set_id = s.academic_set_id AND ex.org_id = s.org_id
+        LEFT JOIN school.academic_term t ON ex.term_id = t.term_id AND ex.org_id = t.org_id AND t.is_deleted = FALSE
         LEFT JOIN school.class_master cm ON s.class_id = cm.class_id AND s.org_id = cm.org_id
         WHERE ex.exam_id = p_exam_id AND ex.org_id = p_org_id AND ex.is_deleted = FALSE;
 
@@ -644,6 +688,7 @@ BEGIN
             jsonb_build_object(
                 'subject_name', sub.subject_name,
                 'subject_code', sub.subject_code,
+                'subject_type', COALESCE(sub.subject_type, cs.subject_type, 'MAIN'),
                 'teacher_id', sub.teacher_id,
                 'teacher_name', COALESCE(td.full_name, TRIM(CONCAT(COALESCE(td.first_name, ''), ' ', COALESCE(td.last_name, '')))),
                 'periods_per_week', sub.periods_per_week,
@@ -657,6 +702,7 @@ BEGIN
         INTO v_data
         FROM school.subject_teacher_assignment sub
         JOIN school.academic_set s ON sub.academic_set_id = s.academic_set_id AND sub.org_id = s.org_id
+        LEFT JOIN school.class_subject cs ON cs.org_id = sub.org_id AND cs.class_id = s.class_id AND LOWER(TRIM(cs.subject_name)) = LOWER(TRIM(sub.subject_name)) AND cs.is_deleted = FALSE
         LEFT JOIN school.class_master cm ON s.class_id = cm.class_id AND s.org_id = cm.org_id
         LEFT JOIN school.teacher_details td ON sub.teacher_id = td.teacher_id AND sub.org_id = td.org_id
         WHERE sub.org_id = p_org_id
@@ -674,7 +720,7 @@ BEGIN
         );
 
     -- =========================================================================
-    -- 12. GET_STUDENT_RESULTS (Parent / Student Exam Results View)
+    -- 12. GET_STUDENT_RESULTS (Parent / Student Published Exam Results View)
     -- =========================================================================
     ELSIF v_action = 'GET_STUDENT_RESULTS' THEN
         IF p_student_id IS NULL OR p_student_id <= 0 THEN
@@ -687,24 +733,37 @@ BEGIN
                 'exam_name', ex.exam_name,
                 'exam_type', ex.exam_type,
                 'exam_date', ex.exam_date,
+                'academic_year_id', ex.academic_year_id,
+                'year_name', ay.year_name,
+                'term_id', ex.term_id,
+                'term_name', COALESCE(t.term_name, 'General'),
                 'subject_name', ex.subject_name,
+                'subject_type', COALESCE(ex.subject_type, 'MAIN'),
+                'enable_grading', COALESCE(ex.enable_grading, FALSE),
+                'grading_scale', ex.grading_scale,
+                'is_published', TRUE,
                 'max_marks', ex.max_marks,
                 'passing_marks', ex.passing_marks,
                 'scored_marks', m.scored_marks,
                 'is_absent', COALESCE(m.is_absent, FALSE),
                 'grade', COALESCE(m.grade, CASE WHEN m.scored_marks >= (ex.max_marks * 0.9) THEN 'A+' WHEN m.scored_marks >= (ex.max_marks * 0.75) THEN 'A' WHEN m.scored_marks >= (ex.max_marks * 0.6) THEN 'B' WHEN m.scored_marks >= ex.passing_marks THEN 'C' ELSE 'F' END),
-                'result_status', CASE WHEN COALESCE(m.is_absent, FALSE) THEN 'Fail' WHEN m.scored_marks >= ex.passing_marks THEN 'Pass' ELSE 'Fail' END,
+                'result_status', CASE WHEN COALESCE(m.is_absent, FALSE) THEN 'Absent' WHEN m.scored_marks >= ex.passing_marks THEN 'Pass' ELSE 'Fail' END,
                 'status', ex.status,
                 'remarks', m.remarks
-            ) ORDER BY ex.exam_date DESC, ex.exam_name ASC, ex.subject_name ASC
+            ) ORDER BY COALESCE(t.display_order, 999) ASC, ex.exam_date DESC, ex.exam_name ASC, ex.subject_name ASC
         ), '[]'::jsonb)
         INTO v_data
         FROM school.student_exam_marks m
         JOIN school.academic_exam ex ON m.exam_id = ex.exam_id AND m.org_id = ex.org_id
+        LEFT JOIN school.academic_term t ON ex.term_id = t.term_id AND ex.org_id = t.org_id AND t.is_deleted = FALSE
+        LEFT JOIN school.academic_year ay ON ex.academic_year_id = ay.academic_year_id AND ex.org_id = ay.org_id
         WHERE m.student_id = p_student_id
           AND m.org_id = p_org_id
           AND m.is_deleted = FALSE
-          AND ex.is_deleted = FALSE;
+          AND ex.is_deleted = FALSE
+          AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED')
+          AND (p_academic_year_id IS NULL OR ex.academic_year_id = p_academic_year_id)
+          AND (NULLIF(p_params->>'term_id', '') IS NULL OR ex.term_id = (p_params->>'term_id')::BIGINT);
 
         RETURN jsonb_build_object(
             'success', TRUE,
@@ -1104,6 +1163,152 @@ BEGIN
             'success', TRUE,
             'action', v_action,
             'student_id', p_student_id,
+            'data', v_data,
+            'timestamp', CURRENT_TIMESTAMP
+        );
+
+    -- =========================================================================
+    -- 18. GET_ORGANIZATION_DETAILS
+    -- =========================================================================
+    ELSIF v_action = 'GET_ORGANIZATION_DETAILS' THEN
+        SELECT jsonb_build_object(
+            'org_id', o.org_id,
+            'org_code', o.org_code,
+            'organization_name', o.organization_name,
+            'organization_type', COALESCE(o.organization_type, 'School'),
+            'contact_person', o.contact_person,
+            'email', o.email,
+            'phone_number', o.phone_number,
+            'alternate_phone', o.alternate_phone,
+            'website', o.website,
+            'address_line_1', o.address_line_1,
+            'address_line_2', o.address_line_2,
+            'city', o.city,
+            'state', o.state,
+            'country', COALESCE(o.country, 'India'),
+            'postal_code', o.postal_code,
+            'logo_url', COALESCE(NULLIF(o.organization_logo_url, ''), o.logo_url),
+            'organization_logo_url', COALESCE(NULLIF(o.organization_logo_url, ''), o.logo_url),
+            'school_image_url', o.school_image_url,
+            'affiliation_name', o.affiliation_name,
+            'affiliation_number', o.affiliation_number,
+            'status', o.status
+        )
+        INTO v_data
+        FROM school.organization o
+        WHERE o.org_id = p_org_id AND o.is_deleted = FALSE
+        LIMIT 1;
+
+        RETURN jsonb_build_object(
+            'success', TRUE,
+            'action', v_action,
+            'data', COALESCE(v_data, 'null'::jsonb),
+            'timestamp', CURRENT_TIMESTAMP
+        );
+
+    -- =========================================================================
+    -- 19. GET_TERMS (Term Master list for Academic Year)
+    -- =========================================================================
+    ELSIF v_action = 'GET_TERMS' THEN
+        SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'term_id', t.term_id,
+                'org_id', t.org_id,
+                'academic_year_id', t.academic_year_id,
+                'year_name', y.year_name,
+                'term_name', t.term_name,
+                'term_code', t.term_code,
+                'display_order', t.display_order,
+                'start_date', t.start_date,
+                'end_date', t.end_date,
+                'description', t.description,
+                'status', t.status,
+                'is_active', t.is_active,
+                'exams_count', (
+                    SELECT COUNT(DISTINCT ex.exam_name)
+                    FROM school.academic_exam ex
+                    WHERE ex.org_id = t.org_id
+                      AND ex.term_id = t.term_id
+                      AND ex.is_deleted = FALSE
+                ),
+                'created_at', t.created_at,
+                'updated_at', t.updated_at
+            ) ORDER BY t.display_order ASC, t.term_id ASC
+        ), '[]'::jsonb)
+        INTO v_data
+        FROM school.academic_term t
+        LEFT JOIN school.academic_year y ON t.academic_year_id = y.academic_year_id AND t.org_id = y.org_id
+        WHERE t.org_id = p_org_id
+          AND t.is_deleted = FALSE
+          AND (COALESCE((p_params->>'all_years')::BOOLEAN, FALSE) = TRUE OR v_target_year_id IS NULL OR t.academic_year_id = v_target_year_id)
+          AND (COALESCE((p_params->>'active_only')::BOOLEAN, FALSE) = FALSE OR (t.is_active = TRUE AND t.status = 'ACTIVE'));
+
+        RETURN jsonb_build_object(
+            'success', TRUE,
+            'action', v_action,
+            'academic_year_id', v_target_year_id,
+            'data', v_data,
+            'timestamp', CURRENT_TIMESTAMP
+        );
+
+    -- =========================================================================
+    -- 20. GET_REPORT_CARDS (Admin & Parent Report Cards query)
+    -- =========================================================================
+    ELSIF v_action = 'GET_REPORT_CARDS' THEN
+        SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'report_card_id', rc.report_card_id,
+                'org_id', rc.org_id,
+                'academic_year_id', rc.academic_year_id,
+                'year_name', ay.year_name,
+                'term_id', rc.term_id,
+                'term_name', t.term_name,
+                'academic_set_id', rc.academic_set_id,
+                'class_id', rc.class_id,
+                'class_name', COALESCE(cm.class_name, 'Class ' || rc.class_id),
+                'section', rc.section,
+                'student_id', rc.student_id,
+                'student_code', sm.student_code,
+                'registration_no', sm.registration_no,
+                'roll_number', COALESCE(e.roll_number, sm.roll_no),
+                'student_name', TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)),
+                'total_max_marks', rc.total_max_marks,
+                'total_obtained_marks', rc.total_obtained_marks,
+                'percentage', rc.percentage,
+                'overall_grade', rc.overall_grade,
+                'class_rank', rc.class_rank,
+                'total_working_days', rc.total_working_days,
+                'present_days', rc.present_days,
+                'absent_days', rc.absent_days,
+                'attendance_percentage', rc.attendance_percentage,
+                'report_data', rc.report_data,
+                'status', rc.status,
+                'is_published', rc.is_published,
+                'generated_at', rc.generated_at,
+                'published_at', rc.published_at
+            ) ORDER BY rc.class_rank ASC NULLS LAST, COALESCE(e.roll_number, sm.roll_no) ASC, rc.report_card_id DESC
+        ), '[]'::jsonb)
+        INTO v_data
+        FROM school.student_report_card rc
+        JOIN school.academic_year ay ON rc.academic_year_id = ay.academic_year_id AND rc.org_id = ay.org_id
+        JOIN school.academic_term t ON rc.term_id = t.term_id AND rc.org_id = t.org_id
+        JOIN school.student_master sm ON rc.student_id = sm.student_id AND rc.org_id = sm.org_id
+        LEFT JOIN school.admission_application adm ON sm.admission_id = adm.id AND sm.org_id = adm.org_id
+        LEFT JOIN school.class_master cm ON rc.class_id = cm.class_id AND rc.org_id = cm.org_id
+        LEFT JOIN school.student_enrollment e ON e.student_id = rc.student_id AND e.academic_year_id = rc.academic_year_id AND e.org_id = rc.org_id AND e.is_deleted = FALSE
+        WHERE rc.org_id = p_org_id
+          AND rc.is_deleted = FALSE
+          AND (p_academic_year_id IS NULL OR rc.academic_year_id = p_academic_year_id)
+          AND (p_academic_set_id IS NULL OR rc.academic_set_id = p_academic_set_id)
+          AND (p_student_id IS NULL OR rc.student_id = p_student_id)
+          AND (NULLIF(p_params->>'term_id', '') IS NULL OR rc.term_id = (p_params->>'term_id')::BIGINT)
+          AND (NULLIF(p_params->>'class_id', '') IS NULL OR rc.class_id = (p_params->>'class_id')::BIGINT)
+          AND (NULLIF(p_params->>'report_card_id', '') IS NULL OR rc.report_card_id = (p_params->>'report_card_id')::BIGINT)
+          AND (COALESCE((p_params->>'published_only')::BOOLEAN, FALSE) = FALSE OR (rc.is_published = TRUE AND rc.status = 'PUBLISHED'));
+
+        RETURN jsonb_build_object(
+            'success', TRUE,
+            'action', v_action,
             'data', v_data,
             'timestamp', CURRENT_TIMESTAMP
         );

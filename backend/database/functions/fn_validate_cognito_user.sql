@@ -168,7 +168,11 @@ BEGIN
         o.currency,
         o.date_format,
         o.academic_year_start_month,
-        o.logo_url,
+        COALESCE(NULLIF(o.organization_logo_url, ''), o.logo_url) AS logo_url,
+        COALESCE(NULLIF(o.organization_logo_url, ''), o.logo_url) AS organization_logo_url,
+        o.school_image_url,
+        o.affiliation_name,
+        o.affiliation_number,
         o.status,
         o.is_active
     INTO v_org
@@ -234,6 +238,10 @@ BEGIN
             'currency', COALESCE(v_org.currency, 'INR'),
             'academic_year_start_month', COALESCE(v_org.academic_year_start_month, 'June'),
             'logo_url', v_org.logo_url,
+            'organization_logo_url', v_org.organization_logo_url,
+            'school_image_url', v_org.school_image_url,
+            'affiliation_name', v_org.affiliation_name,
+            'affiliation_number', v_org.affiliation_number,
             'status', COALESCE(v_org.status, 'ACTIVE'),
             'is_active', COALESCE(v_org.is_active, TRUE)
         )
