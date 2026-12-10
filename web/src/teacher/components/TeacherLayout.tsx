@@ -22,6 +22,7 @@ import {
   People as PeopleIcon,
   CheckCircle as CheckCircleIcon,
   Assignment as AssignmentIcon,
+  AssignmentTurnedIn as AssignmentTurnedInIcon,
   Assessment as AssessmentIcon,
   MenuBook as MenuBookIcon,
   Schedule as ScheduleIcon,
@@ -83,6 +84,7 @@ const getTeacherNavSections = (teacherId: string | number): NavSection[] => [
         ],
       },
       { label: 'Exams & Marks', path: `/teacher/${teacherId}/exams`, icon: <AssessmentIcon /> },
+      { label: 'Report Card', path: `/teacher/${teacherId}/report-cards`, icon: <AssignmentTurnedInIcon /> },
     ],
   },
   {
@@ -181,22 +183,39 @@ export const TeacherLayout: React.FC = () => {
     Attendance: true,
   });
 
-  const toggleMenu = (label: string) => {
-    // Accordion: Only one menu can remain expanded at a time
-    setExpandedMenus((prev) => (prev[label] ? {} : { [label]: true }));
-  };
-
   const isActive = (path?: string) => {
     if (!path) return false;
     if (location.pathname === path) return true;
     if (path.endsWith('/dashboard') && (location.pathname === `/teacher/${currentTeacherId}` || location.pathname === `/teacher/${currentTeacherId}/`)) {
       return true;
     }
+    if (path.endsWith('/exams') && location.pathname.includes('/academic/exams')) return true;
+    if (path.endsWith('/report-cards') && location.pathname.includes('/academic/report-cards')) return true;
     return location.pathname.startsWith(path + '/');
   };
 
   const isParentActive = (item: NavItem) =>
     item.children?.some((c) => c.path && (location.pathname === c.path || location.pathname.startsWith(c.path + '/')));
+
+  React.useEffect(() => {
+    const allItems = navSections.flatMap((s) => s.items);
+    const activeParent = allItems.find((item) => item.children && isParentActive(item));
+    if (activeParent) {
+      setExpandedMenus({ [activeParent.label]: true });
+    } else {
+      setExpandedMenus({});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+
+  const handleParentMenuClick = (item: NavItem) => {
+    setExpandedMenus({ [item.label]: true });
+    const firstChild = item.children?.find((child) => Boolean(child.path) && child.path !== '#');
+    if (firstChild?.path) {
+      navigate(firstChild.path);
+      if (isMobile) dispatch(toggleSidebar());
+    }
+  };
 
   const renderNavItem = (item: NavItem, depth = 0) => {
     const active = item.path ? isActive(item.path) : false;
@@ -208,7 +227,7 @@ export const TeacherLayout: React.FC = () => {
         <React.Fragment key={item.label}>
           <Tooltip title={!effectiveOpen ? item.label : ''} placement="right" arrow>
             <ListItemButton
-              onClick={() => toggleMenu(item.label)}
+              onClick={() => handleParentMenuClick(item)}
               sx={{
                 mb: 0.4,
                 borderRadius: 2.5,

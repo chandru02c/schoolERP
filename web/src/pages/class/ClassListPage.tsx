@@ -38,6 +38,7 @@ import {
   ViewList as ViewListIcon,
   GridView as GridViewIcon,
   Layers as SectionIcon,
+  Payments as FeeIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
@@ -59,6 +60,7 @@ import { ClassMaster } from '../../types/class';
 import DataTable, { Column } from '../../components/common/DataTable';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import StatusChip from '../../components/common/StatusChip';
+import ClassFeeStructurePanel from '../../components/class/ClassFeeStructurePanel';
 
 const ClassListPage: React.FC = () => {
   const navigate = useNavigate();
@@ -73,6 +75,7 @@ const ClassListPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<ClassMaster | null>(null);
   const [statusTarget, setStatusTarget] = useState<ClassMaster | null>(null);
   const [newStatus, setNewStatus] = useState<string>('Active');
+  const [feeTargetClass, setFeeTargetClass] = useState<ClassMaster | null>(null);
 
   useEffect(() => {
     dispatch(fetchClasses(filters));
@@ -283,6 +286,15 @@ const ClassListPage: React.FC = () => {
               onClick={() => navigate(ROUTES.CLASS_VIEW.replace(':id', String(row.class_id)))}
             >
               <ViewIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Class Fee Structure">
+            <IconButton
+              size="small"
+              color="success"
+              onClick={() => setFeeTargetClass(row)}
+            >
+              <FeeIcon fontSize="small" />
             </IconButton>
           </Tooltip>
           <Tooltip title="Edit Class">
@@ -597,6 +609,15 @@ const ClassListPage: React.FC = () => {
                   >
                     <ViewIcon fontSize="small" />
                   </IconButton>
+                  <Tooltip title="Class Fee Structure">
+                    <IconButton
+                      size="small"
+                      color="success"
+                      onClick={() => setFeeTargetClass(cls)}
+                    >
+                      <FeeIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                   <IconButton
                     size="small"
                     color="info"
@@ -674,6 +695,32 @@ const ClassListPage: React.FC = () => {
             }}
           >
             Update Status
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Class Fee Structure Dialog */}
+      <Dialog
+        open={!!feeTargetClass}
+        onClose={() => setFeeTargetClass(null)}
+        maxWidth="md"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 3 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800 }}>
+          Fee Structure Configuration — {feeTargetClass?.class_name || ''}
+        </DialogTitle>
+        <DialogContent dividers sx={{ pt: 1 }}>
+          {feeTargetClass && (
+            <ClassFeeStructurePanel
+              classId={feeTargetClass.class_id}
+              className={feeTargetClass.class_name}
+            />
+          )}
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={() => setFeeTargetClass(null)} variant="outlined">
+            Close
           </Button>
         </DialogActions>
       </Dialog>

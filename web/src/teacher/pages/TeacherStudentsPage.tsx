@@ -4,7 +4,7 @@
  *              academic status, attendance records, parent contact details, and student profile modal.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box, Grid, Typography, Card, TextField, MenuItem, Button,
   Avatar, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -20,20 +20,34 @@ import {
   ContactPhone as ContactPhoneIcon,
   Home as HomeIcon,
 } from '@mui/icons-material';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 
 import AppCard from '../../components/common/AppCard';
 import DataTable, { Column } from '../../components/common/DataTable';
 import { teacherApiService } from '../services/teacherApiService';
-import { TeacherStudent } from '../types';
+import { TeacherClass, TeacherStudent } from '../types';
+import { sessionService } from '../../utils/sessionService';
+import { useAuth } from '../../hooks/useAuth';
 
 export const TeacherStudentsPage: React.FC = () => {
+  const { user } = useAuth();
+  const { teacherId: routeTeacherId } = useParams<{ teacherId: string }>();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const initialClass = searchParams.get('class') || '';
   const initialSection = searchParams.get('section') || '';
 
+  const currentTeacherId = useMemo(() => {
+    const candidates = [routeTeacherId, sessionService.getTeacherId(), (user as any)?.teacher_id, user?.id];
+    for (const c of candidates) {
+      const parsed = Number(c);
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+    return undefined;
+  }, [routeTeacherId, user]);
+
+  const [assignedClasses, setAssignedClasses] = useState<TeacherClass[]>([]);
   const [students, setStudents] = useState<TeacherStudent[]>([]);
   const [selectedClass, setSelectedClass] = useState<string>(initialClass);
   const [selectedSection, setSelectedSection] = useState<string>(initialSection);
@@ -41,12 +55,49 @@ export const TeacherStudentsPage: React.FC = () => {
   const [activeStudent, setActiveStudent] = useState<TeacherStudent | null>(null);
 
   useEffect(() => {
+    teacherApiService.getClasses(currentTeacherId).then((cls) => {
+      setAssignedClasses(Array.isArray(cls) ? cls : []);
+    });
+  }, [currentTeacherId]);
+
+  const classOptions = useMemo(() => {
+    const names = new Set<string>();
+    assignedClasses.forEach((c) => {
+      if (c.class_name) names.add(c.class_name);
+    });
+    return Array.from(names).sort();
+  }, [assignedClasses]);
+
+  const sectionOptions = useMemo(() => {
+    const secs = new Set<string>();
+    assignedClasses
+      .filter((c) => !selectedClass || c.class_name === selectedClass)
+      .forEach((c) => {
+        if (c.section) secs.add(c.section);
+      });
+    return Array.from(secs).sort();
+  }, [assignedClasses, selectedClass]);
+
+  useEffect(() => {
+    if (selectedClass && classOptions.length > 0 && !classOptions.includes(selectedClass)) {
+      setSelectedClass('');
+    }
+  }, [classOptions, selectedClass]);
+
+  useEffect(() => {
+    if (selectedSection && sectionOptions.length > 0 && !sectionOptions.includes(selectedSection)) {
+      setSelectedSection('');
+    }
+  }, [sectionOptions, selectedSection]);
+
+  useEffect(() => {
     teacherApiService.getStudents({
+      teacherId: currentTeacherId,
       class_name: selectedClass || undefined,
       section: selectedSection || undefined,
       search: search || undefined,
     }).then(setStudents);
-  }, [selectedClass, selectedSection, search]);
+  }, [currentTeacherId, selectedClass, selectedSection, search]);
 
   const columns: Column[] = [
     {
@@ -155,14 +206,18 @@ export const TeacherStudentsPage: React.FC = () => {
             size="small"
             label="Class"
             value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
-            sx={{ minWidth: 140, bgcolor: '#fff', borderRadius: 2 }}
+            onChange={(e) => {
+              setSelectedClass(e.target.value);
+              setSelectedSection('');
+            }}
+            sx={{ minWidth: 150, bgcolor: '#fff', borderRadius: 2 }}
           >
-            <MenuItem value="">All Classes</MenuItem>
-            <MenuItem value="Class 10">Class 10</MenuItem>
-            <MenuItem value="Class 9">Class 9</MenuItem>
-            <MenuItem value="Class 8">Class 8</MenuItem>
-            <MenuItem value="Class 11">Class 11</MenuItem>
+            <MenuItem value="">All Assigned Classes</MenuItem>
+            {classOptions.map((clsName) => (
+              <MenuItem key={clsName} value={clsName}>
+                {clsName}
+              </MenuItem>
+            ))}
           </TextField>
 
           <TextField
@@ -171,12 +226,14 @@ export const TeacherStudentsPage: React.FC = () => {
             label="Section"
             value={selectedSection}
             onChange={(e) => setSelectedSection(e.target.value)}
-            sx={{ minWidth: 110, bgcolor: '#fff', borderRadius: 2 }}
+            sx={{ minWidth: 120, bgcolor: '#fff', borderRadius: 2 }}
           >
             <MenuItem value="">All</MenuItem>
-            <MenuItem value="A">Sec A</MenuItem>
-            <MenuItem value="B">Sec B</MenuItem>
-            <MenuItem value="C">Sec C</MenuItem>
+            {sectionOptions.map((secName) => (
+              <MenuItem key={secName} value={secName}>
+                Sec {secName}
+              </MenuItem>
+            ))}
           </TextField>
 
           <TextField

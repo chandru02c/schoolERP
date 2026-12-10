@@ -9,6 +9,42 @@ export type FeePaymentType =
   | 'QUARTERLY_PAYMENT'
   | 'CUSTOM_AMOUNT';
 
+export interface ClassFeeItem {
+  fee_item_id?: number;
+  org_id?: number;
+  fee_structure_id?: number;
+  academic_year_id: number;
+  year_name?: string;
+  class_id: number;
+  class_name?: string;
+  fee_name: string;
+  fee_category: string;
+  amount: number;
+  due_date?: string | null;
+  notes?: string | null;
+  status?: string;
+  is_active?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FeeOrganizationBranding {
+  org_id?: number | string;
+  organization_name?: string;
+  organization_logo_url?: string | null;
+  logo_url?: string | null;
+  school_image_url?: string | null;
+  affiliation_name?: string | null;
+  affiliation_number?: string | null;
+  address_line_1?: string | null;
+  address_line_2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  phone_number?: string | null;
+  email?: string | null;
+}
+
 export interface FeeStructure {
   fee_structure_id: number;
   org_id: number;
@@ -23,7 +59,8 @@ export interface FeeStructure {
   exam_fee: number;
   transport_fee: number;
   other_fee: number;
-  fee_breakdown?: Array<{ name: string; amount: number }>;
+  fee_breakdown?: Array<{ fee_item_id?: number; fee_name?: string; name?: string; fee_category?: string; amount: number; due_date?: string | null; notes?: string | null }>;
+  fee_items?: ClassFeeItem[];
   due_date?: string | null;
   description?: string | null;
   status: string;
@@ -49,6 +86,9 @@ export interface StudentFeeRecord {
   class_name: string;
   section: string;
   fee_structure_id?: number | null;
+  assignment_id?: number | null;
+  discount_amount?: number;
+  fee_items?: ClassFeeItem[];
   total_fees: number;
   paid_amount: number;
   balance_amount: number;
@@ -86,6 +126,8 @@ export interface FeePaymentItem {
   receipt_s3_key?: string | null;
   receipt_url?: string | null;
   receipt_file_name?: string | null;
+  fee_item_id?: number | null;
+  particulars?: string | null;
   remarks?: string | null;
   payment_status: string;
   created_by?: number;
@@ -131,6 +173,7 @@ export interface StudentFeeHistory {
   balance_amount: number;
   payment_status: string;
   fee_structure?: Partial<FeeStructure> | null;
+  organization?: FeeOrganizationBranding | null;
   payments: FeePaymentItem[];
   audit_history: FeePaymentAuditItem[];
 }

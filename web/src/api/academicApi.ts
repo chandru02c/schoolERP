@@ -8,6 +8,7 @@ import { DEFAULT_ORG_ID } from '../constants';
 import { store } from '../redux/store';
 import {
   AcademicYear,
+  AcademicTerm,
   AcademicSet,
   EnrolledStudent,
   AcademicCalendarEvent,
@@ -19,6 +20,9 @@ import {
   TimetableMasterItem,
   ClassTimetableData,
   TimetablePeriod,
+  GradingScaleItem,
+  SubjectType,
+  ReportCardItem,
 } from '../types/academic';
 
 import { sessionService } from '../utils/sessionService';
@@ -98,9 +102,9 @@ export const academicApi = {
   },
 
   /**
-   * Get enrolled students filtered by year / set
+   * Get enrolled students filtered by year / set / optional teacher
    */
-  async getEnrolledStudents(academicYearId?: number, academicSetId?: number): Promise<AcademicApiResponse<EnrolledStudent[]>> {
+  async getEnrolledStudents(academicYearId?: number, academicSetId?: number, teacherId?: number): Promise<AcademicApiResponse<EnrolledStudent[]>> {
     const orgId = getOrgId();
     const response = await axiosInstance.get<AcademicApiResponse<EnrolledStudent[]>>('/academic', {
       params: {
@@ -108,6 +112,7 @@ export const academicApi = {
         org_id: orgId,
         ...(academicYearId && { academic_year_id: academicYearId }),
         ...(academicSetId && { academic_set_id: academicSetId }),
+        ...(teacherId && { teacher_id: teacherId }),
       },
       headers: { org_id: String(orgId) },
     });
@@ -160,9 +165,26 @@ export const academicApi = {
   },
 
   /**
-   * Get exams scheduled for an academic year / set / teacher
+   * Get terms for an academic year
    */
-  async getExams(academicYearId?: number, academicSetId?: number, teacherId?: number): Promise<AcademicApiResponse<AcademicExam[]>> {
+  async getTerms(academicYearId?: number, activeOnly?: boolean): Promise<AcademicApiResponse<AcademicTerm[]>> {
+    const orgId = getOrgId();
+    const response = await axiosInstance.get<AcademicApiResponse<AcademicTerm[]>>('/academic', {
+      params: {
+        action: 'GET_TERMS',
+        org_id: orgId,
+        ...(academicYearId && { academic_year_id: academicYearId }),
+        ...(activeOnly !== undefined && { active_only: activeOnly }),
+      },
+      headers: { org_id: String(orgId) },
+    });
+    return response.data;
+  },
+
+  /**
+   * Get exams scheduled for an academic year / set / teacher / term
+   */
+  async getExams(academicYearId?: number, academicSetId?: number, teacherId?: number, termId?: number): Promise<AcademicApiResponse<AcademicExam[]>> {
     const orgId = getOrgId();
     const response = await axiosInstance.get<AcademicApiResponse<AcademicExam[]>>('/academic', {
       params: {
@@ -171,6 +193,35 @@ export const academicApi = {
         ...(academicYearId && { academic_year_id: academicYearId }),
         ...(academicSetId && { academic_set_id: academicSetId }),
         ...(teacherId && { teacher_id: teacherId }),
+        ...(termId && { term_id: termId }),
+      },
+      headers: { org_id: String(orgId) },
+    });
+    return response.data;
+  },
+
+  /**
+   * Get report cards
+   */
+  async getReportCards(params: {
+    academicYearId?: number;
+    academicSetId?: number;
+    classId?: number;
+    termId?: number;
+    studentId?: number;
+    publishedOnly?: boolean;
+  }): Promise<AcademicApiResponse<ReportCardItem[]>> {
+    const orgId = getOrgId();
+    const response = await axiosInstance.get<AcademicApiResponse<ReportCardItem[]>>('/academic', {
+      params: {
+        action: 'GET_REPORT_CARDS',
+        org_id: orgId,
+        ...(params.academicYearId && { academic_year_id: params.academicYearId }),
+        ...(params.academicSetId && { academic_set_id: params.academicSetId }),
+        ...(params.classId && { class_id: params.classId }),
+        ...(params.termId && { term_id: params.termId }),
+        ...(params.studentId && { student_id: params.studentId }),
+        ...(params.publishedOnly !== undefined && { published_only: params.publishedOnly }),
       },
       headers: { org_id: String(orgId) },
     });
@@ -409,22 +460,60 @@ export const academicApi = {
     return this.manageAcademic('DELETE_CALENDAR_EVENT', { calendar_id });
   },
 
+  // Term Master
+  async createTerm(data: {
+    academic_year_id: number;
+    term_name: string;
+    term_code?: string;
+    display_order?: number;
+    start_date?: string;
+    end_date?: string;
+    description?: string;
+    is_active?: boolean;
+  }) {
+    return this.manageAcademic('CREATE_TERM', data);
+  },
+  async updateTerm(data: {
+    term_id: number;
+    term_name?: string;
+    term_code?: string;
+    display_order?: number;
+    start_date?: string;
+    end_date?: string;
+    description?: string;
+    is_active?: boolean;
+    status?: string;
+  }) {
+    return this.manageAcademic('UPDATE_TERM', data);
+  },
+  async toggleTermStatus(term_id: number, is_active?: boolean) {
+    return this.manageAcademic('TOGGLE_TERM_STATUS', { term_id, ...(is_active !== undefined && { is_active }) });
+  },
+  async deleteTerm(term_id: number) {
+    return this.manageAcademic('DELETE_TERM', { term_id });
+  },
+
   // Exams & Marks
   async createExam(data: {
     academic_year_id?: number;
+    term_id?: number | null;
     class_id?: number;
     academic_set_id?: number;
     exam_name: string;
     exam_type?: string;
     exam_date?: string;
     subject_name?: string;
+    subject_type?: SubjectType;
     teacher_id?: number;
     max_marks?: number;
     passing_marks?: number;
+    enable_grading?: boolean;
+    grading_scale?: GradingScaleItem[];
     status?: string;
     subjects?: Array<{
       subject_name: string;
       subject_code?: string;
+      subject_type?: SubjectType;
       teacher_id?: number;
       academic_set_id?: number;
       max_marks: number;
@@ -434,7 +523,20 @@ export const academicApi = {
   }) {
     return this.manageAcademic('CREATE_EXAM', data);
   },
-  async updateExam(data: { exam_id: number; exam_name?: string; subject_name?: string; exam_type?: string; exam_date?: string; max_marks?: number; passing_marks?: number; status?: string }) {
+  async updateExam(data: {
+    exam_id: number;
+    term_id?: number | null;
+    exam_name?: string;
+    subject_name?: string;
+    subject_type?: SubjectType;
+    exam_type?: string;
+    exam_date?: string;
+    max_marks?: number;
+    passing_marks?: number;
+    enable_grading?: boolean;
+    grading_scale?: GradingScaleItem[];
+    status?: string;
+  }) {
     return this.manageAcademic('UPDATE_EXAM', data);
   },
   async deleteExam(exam_id: number) {
@@ -443,8 +545,21 @@ export const academicApi = {
   async saveStudentMarks(data: { exam_id: number; marks: { student_id: number; scored_marks: number; is_absent?: boolean; grade?: string; remarks?: string }[] }) {
     return this.manageAcademic('SAVE_STUDENT_MARKS', data);
   },
-  async publishExamMarks(exam_id: number) {
-    return this.manageAcademic('PUBLISH_EXAM_MARKS', { exam_id });
+  async publishExamMarks(exam_id: number, publish_all_subjects = false, academic_set_id?: number, exam_name?: string) {
+    return this.manageAcademic('PUBLISH_EXAM_MARKS', {
+      exam_id,
+      publish_all_subjects,
+      ...(academic_set_id && { academic_set_id }),
+      ...(exam_name && { exam_name }),
+    });
+  },
+
+  // Report Cards
+  async generateReportCards(data: { academic_year_id: number; academic_set_id: number; term_id: number }) {
+    return this.manageAcademic('GENERATE_REPORT_CARDS', data);
+  },
+  async publishReportCards(data: { academic_year_id: number; academic_set_id: number; term_id: number }) {
+    return this.manageAcademic('PUBLISH_REPORT_CARDS', data);
   },
 
   // Timetable

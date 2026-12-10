@@ -103,6 +103,44 @@ DECLARE
     v_exam_subject_name VARCHAR(150);
     v_set_class_teacher_id BIGINT;
 
+    -- Term, Grading, Subject Type, Organization & Report Card variables
+    v_term_id BIGINT;
+    v_term_name VARCHAR(100);
+    v_term_code VARCHAR(50);
+    v_display_order INT;
+    v_subject_type VARCHAR(30);
+    v_enable_grading BOOLEAN;
+    v_grading_scale JSONB;
+    v_grade_item JSONB;
+    v_publish_all BOOLEAN;
+    v_org_rec RECORD;
+    v_set_rec RECORD;
+    v_term_rec RECORD;
+    v_year_rec RECORD;
+    v_stu_rec RECORD;
+    v_exams_list JSONB;
+    v_scholastic_subjects JSONB;
+    v_co_scholastic_subjects JSONB;
+    v_grading_legend JSONB;
+    v_total_max NUMERIC(10,2);
+    v_total_obtained NUMERIC(10,2);
+    v_overall_pct NUMERIC(5,2);
+    v_overall_grade VARCHAR(20);
+    v_total_working_days INT;
+    v_absent_days NUMERIC(6,1);
+    v_present_days NUMERIC(6,1);
+    v_att_pct NUMERIC(5,2);
+    v_report_data JSONB;
+    v_report_card_id BIGINT;
+    v_rc_count INT := 0;
+    v_pub_count INT := 0;
+    v_att_start DATE;
+    v_att_end DATE;
+    v_rank_rec RECORD;
+    v_rank_num INT := 0;
+    v_prev_pct NUMERIC(10,2) := -1;
+    v_stu_idx INT := 0;
+
 BEGIN
     p_action := UPPER(TRIM(COALESCE(p_action, '')));
 
@@ -419,6 +457,8 @@ BEGIN
         v_class_teacher_id := COALESCE((p_data->>'class_teacher_id')::BIGINT, (p_data->>'teacher_id')::BIGINT);
         v_subject_name := TRIM(COALESCE(p_data->>'subject_name', p_data->>'class_teacher_subject_name', ''));
         v_subject_code := TRIM(COALESCE(p_data->>'subject_code', p_data->>'class_teacher_subject_code', ''));
+        v_subject_type := UPPER(TRIM(COALESCE(p_data->>'subject_type', 'MAIN')));
+        IF v_subject_type NOT IN ('MAIN', 'CO_SCHOLASTIC') THEN v_subject_type := 'MAIN'; END IF;
         v_periods_per_week := COALESCE((p_data->>'periods_per_week')::INT, 5);
 
         IF v_set_id IS NULL OR v_set_id <= 0 THEN
@@ -488,13 +528,14 @@ BEGIN
 
         -- Maintain unified class_subject catalog
         INSERT INTO school.class_subject (
-            org_id, class_id, subject_name, subject_code, status, created_by, updated_by
+            org_id, class_id, subject_name, subject_code, subject_type, status, created_by, updated_by
         ) VALUES (
-            p_org_id, v_class_id, v_subject_name, NULLIF(v_subject_code, ''), 'ACTIVE', p_user_id, p_user_id
+            p_org_id, v_class_id, v_subject_name, NULLIF(v_subject_code, ''), v_subject_type, 'ACTIVE', p_user_id, p_user_id
         )
         ON CONFLICT (org_id, class_id, subject_name)
         DO UPDATE SET
             subject_code = COALESCE(NULLIF(EXCLUDED.subject_code, ''), school.class_subject.subject_code),
+            subject_type = COALESCE(EXCLUDED.subject_type, school.class_subject.subject_type),
             status = 'ACTIVE',
             is_deleted = FALSE,
             updated_at = CURRENT_TIMESTAMP,
@@ -502,13 +543,14 @@ BEGIN
 
         -- Maintain subject_teacher_assignment
         INSERT INTO school.subject_teacher_assignment (
-            org_id, academic_year_id, academic_set_id, subject_name, subject_code, teacher_id, periods_per_week, status, created_by, updated_by
+            org_id, academic_year_id, academic_set_id, subject_name, subject_code, subject_type, teacher_id, periods_per_week, status, created_by, updated_by
         ) VALUES (
-            p_org_id, v_year_id, v_set_id, v_subject_name, NULLIF(v_subject_code, ''), v_class_teacher_id, v_periods_per_week, 'ACTIVE', p_user_id, p_user_id
+            p_org_id, v_year_id, v_set_id, v_subject_name, NULLIF(v_subject_code, ''), v_subject_type, v_class_teacher_id, v_periods_per_week, 'ACTIVE', p_user_id, p_user_id
         )
         ON CONFLICT (org_id, academic_set_id, subject_name, teacher_id)
         DO UPDATE SET
             subject_code = COALESCE(NULLIF(EXCLUDED.subject_code, ''), school.subject_teacher_assignment.subject_code),
+            subject_type = COALESCE(EXCLUDED.subject_type, school.subject_teacher_assignment.subject_type),
             periods_per_week = EXCLUDED.periods_per_week,
             status = 'ACTIVE',
             is_deleted = FALSE,
@@ -542,6 +584,8 @@ BEGIN
         v_teacher_id := (p_data->>'teacher_id')::BIGINT;
         v_subject_name := TRIM(COALESCE(p_data->>'subject_name', ''));
         v_subject_code := TRIM(COALESCE(p_data->>'subject_code', ''));
+        v_subject_type := UPPER(TRIM(COALESCE(p_data->>'subject_type', 'MAIN')));
+        IF v_subject_type NOT IN ('MAIN', 'CO_SCHOLASTIC') THEN v_subject_type := 'MAIN'; END IF;
         v_periods_per_week := COALESCE((p_data->>'periods_per_week')::INT, 5);
 
         IF v_year_id IS NULL OR v_class_id IS NULL THEN
@@ -580,13 +624,14 @@ BEGIN
 
         -- Maintain unified class_subject catalog
         INSERT INTO school.class_subject (
-            org_id, class_id, subject_name, subject_code, status, created_by, updated_by
+            org_id, class_id, subject_name, subject_code, subject_type, status, created_by, updated_by
         ) VALUES (
-            p_org_id, v_class_id, v_subject_name, NULLIF(v_subject_code, ''), 'ACTIVE', p_user_id, p_user_id
+            p_org_id, v_class_id, v_subject_name, NULLIF(v_subject_code, ''), v_subject_type, 'ACTIVE', p_user_id, p_user_id
         )
         ON CONFLICT (org_id, class_id, subject_name)
         DO UPDATE SET
             subject_code = COALESCE(NULLIF(EXCLUDED.subject_code, ''), school.class_subject.subject_code),
+            subject_type = COALESCE(EXCLUDED.subject_type, school.class_subject.subject_type),
             status = 'ACTIVE',
             is_deleted = FALSE,
             updated_at = CURRENT_TIMESTAMP,
@@ -594,13 +639,14 @@ BEGIN
 
         -- Upsert subject teacher assignment
         INSERT INTO school.subject_teacher_assignment (
-            org_id, academic_year_id, academic_set_id, subject_name, subject_code, teacher_id, periods_per_week, status, created_by, updated_by
+            org_id, academic_year_id, academic_set_id, subject_name, subject_code, subject_type, teacher_id, periods_per_week, status, created_by, updated_by
         ) VALUES (
-            p_org_id, v_year_id, v_set_id, v_subject_name, NULLIF(v_subject_code, ''), v_teacher_id, v_periods_per_week, 'ACTIVE', p_user_id, p_user_id
+            p_org_id, v_year_id, v_set_id, v_subject_name, NULLIF(v_subject_code, ''), v_subject_type, v_teacher_id, v_periods_per_week, 'ACTIVE', p_user_id, p_user_id
         )
         ON CONFLICT (org_id, academic_set_id, subject_name, teacher_id)
         DO UPDATE SET
             subject_code = COALESCE(NULLIF(EXCLUDED.subject_code, ''), school.subject_teacher_assignment.subject_code),
+            subject_type = COALESCE(EXCLUDED.subject_type, school.subject_teacher_assignment.subject_type),
             periods_per_week = EXCLUDED.periods_per_week,
             status = 'ACTIVE',
             is_deleted = FALSE,
@@ -973,6 +1019,13 @@ BEGIN
 
     -- CREATE_EXAM
     ELSIF p_action = 'CREATE_EXAM' THEN
+        v_term_id := NULLIF(p_data->>'term_id', '')::BIGINT;
+        v_enable_grading := COALESCE((p_data->>'enable_grading')::BOOLEAN, FALSE);
+        v_grading_scale := CASE
+            WHEN p_data ? 'grading_scale' AND jsonb_typeof(p_data->'grading_scale') = 'array' THEN p_data->'grading_scale'
+            ELSE NULL
+        END;
+
         -- Check if bulk subjects array is provided (New Exam Management Module)
         IF p_data ? 'subjects' AND jsonb_array_length(COALESCE(p_data->'subjects', '[]'::jsonb)) > 0 THEN
             v_exam_name := TRIM(COALESCE(p_data->>'exam_name', ''));
@@ -1003,13 +1056,16 @@ BEGIN
 
             -- 1. Create or update Exam Master
             INSERT INTO school.exam_master (
-                org_id, academic_year_id, class_id, exam_name, exam_type, status, is_published, created_by, updated_by
+                org_id, academic_year_id, term_id, class_id, exam_name, exam_type, enable_grading, grading_scale, status, is_published, created_by, updated_by
             ) VALUES (
-                p_org_id, v_year_id, v_class_id, v_exam_name, v_exam_type, 'SCHEDULED', FALSE, p_user_id, p_user_id
+                p_org_id, v_year_id, v_term_id, v_class_id, v_exam_name, v_exam_type, v_enable_grading, v_grading_scale, 'SCHEDULED', FALSE, p_user_id, p_user_id
             )
             ON CONFLICT (org_id, academic_year_id, class_id, exam_name)
             DO UPDATE SET
                 exam_type = EXCLUDED.exam_type,
+                term_id = COALESCE(EXCLUDED.term_id, school.exam_master.term_id),
+                enable_grading = EXCLUDED.enable_grading,
+                grading_scale = COALESCE(EXCLUDED.grading_scale, school.exam_master.grading_scale),
                 updated_at = CURRENT_TIMESTAMP,
                 updated_by = p_user_id
             RETURNING exam_master_id INTO v_exam_master_id;
@@ -1019,6 +1075,8 @@ BEGIN
             LOOP
                 v_subject_name := TRIM(COALESCE(v_subj_item->>'subject_name', ''));
                 v_subject_code := TRIM(COALESCE(v_subj_item->>'subject_code', ''));
+                v_subject_type := UPPER(TRIM(COALESCE(v_subj_item->>'subject_type', 'MAIN')));
+                IF v_subject_type NOT IN ('MAIN', 'CO_SCHOLASTIC') THEN v_subject_type := 'MAIN'; END IF;
                 v_teacher_id := (v_subj_item->>'teacher_id')::BIGINT;
                 v_max_marks := COALESCE((v_subj_item->>'max_marks')::NUMERIC, 100);
                 v_passing_marks := COALESCE((v_subj_item->>'passing_marks')::NUMERIC, 35);
@@ -1047,30 +1105,33 @@ BEGIN
 
                     -- Insert/update exam_subject_config
                     INSERT INTO school.exam_subject_config (
-                        org_id, exam_master_id, academic_year_id, academic_set_id, subject_name, subject_code, teacher_id, exam_date, max_marks, passing_marks, status, created_by, updated_by
+                        org_id, exam_master_id, term_id, academic_year_id, academic_set_id, subject_name, subject_code, subject_type, teacher_id, exam_date, max_marks, passing_marks, enable_grading, grading_scale, status, created_by, updated_by
                     ) VALUES (
-                        p_org_id, v_exam_master_id, v_year_id, v_loop_set_id, v_subject_name, NULLIF(v_subject_code, ''), COALESCE(v_teacher_id, p_user_id), v_exam_date, v_max_marks, v_passing_marks, 'SCHEDULED', p_user_id, p_user_id
+                        p_org_id, v_exam_master_id, v_term_id, v_year_id, v_loop_set_id, v_subject_name, NULLIF(v_subject_code, ''), v_subject_type, COALESCE(v_teacher_id, p_user_id), v_exam_date, v_max_marks, v_passing_marks, v_enable_grading, v_grading_scale, 'SCHEDULED', p_user_id, p_user_id
                     )
                     ON CONFLICT (org_id, exam_master_id, academic_set_id, subject_name)
                     DO UPDATE SET
+                        term_id = COALESCE(EXCLUDED.term_id, school.exam_subject_config.term_id),
+                        subject_type = EXCLUDED.subject_type,
                         teacher_id = COALESCE(EXCLUDED.teacher_id, school.exam_subject_config.teacher_id),
                         exam_date = EXCLUDED.exam_date,
                         max_marks = EXCLUDED.max_marks,
                         passing_marks = EXCLUDED.passing_marks,
+                        enable_grading = EXCLUDED.enable_grading,
+                        grading_scale = COALESCE(EXCLUDED.grading_scale, school.exam_subject_config.grading_scale),
                         updated_at = CURRENT_TIMESTAMP,
                         updated_by = p_user_id;
 
                     -- Insert into school.academic_exam for full backward compatibility
-                    -- Use safe fallback for legacy check constraint academic_exam_exam_type_check
                     INSERT INTO school.academic_exam (
-                        org_id, academic_year_id, academic_set_id, subject_name, teacher_id, exam_name, exam_type, exam_date, max_marks, passing_marks, status, created_by, updated_by
+                        org_id, academic_year_id, term_id, exam_master_id, academic_set_id, subject_name, subject_type, teacher_id, exam_name, exam_type, exam_date, max_marks, passing_marks, enable_grading, grading_scale, status, is_published, created_by, updated_by
                     ) VALUES (
-                        p_org_id, v_year_id, v_loop_set_id, v_subject_name, COALESCE(v_teacher_id, p_user_id), v_exam_name, 
+                        p_org_id, v_year_id, v_term_id, v_exam_master_id, v_loop_set_id, v_subject_name, v_subject_type, COALESCE(v_teacher_id, p_user_id), v_exam_name, 
                         CASE 
                             WHEN v_exam_type IN ('OFFLINE', 'ONLINE', 'PRACTICAL', 'ORAL', 'ASSIGNMENT') THEN v_exam_type
                             ELSE 'OFFLINE'
                         END, 
-                        v_exam_date, v_max_marks, v_passing_marks, 'SCHEDULED', p_user_id, p_user_id
+                        v_exam_date, v_max_marks, v_passing_marks, v_enable_grading, v_grading_scale, 'SCHEDULED', FALSE, p_user_id, p_user_id
                     )
                     RETURNING exam_id INTO v_exam_id;
 
@@ -1081,7 +1142,7 @@ BEGIN
             p_response := jsonb_build_object(
                 'success', TRUE,
                 'message', format('Exam "%s" created successfully with %s subject configuration(s).', v_exam_name, v_exam_count),
-                'data', jsonb_build_object('exam_master_id', v_exam_master_id, 'exam_name', v_exam_name, 'configured_count', v_exam_count),
+                'data', jsonb_build_object('exam_master_id', v_exam_master_id, 'exam_name', v_exam_name, 'term_id', v_term_id, 'enable_grading', v_enable_grading, 'configured_count', v_exam_count),
                 'timestamp', CURRENT_TIMESTAMP
             );
             RETURN;
@@ -1091,6 +1152,8 @@ BEGIN
         v_year_id := (p_data->>'academic_year_id')::BIGINT;
         v_set_id := (p_data->>'academic_set_id')::BIGINT;
         v_subject_name := TRIM(COALESCE(p_data->>'subject_name', ''));
+        v_subject_type := UPPER(TRIM(COALESCE(p_data->>'subject_type', 'MAIN')));
+        IF v_subject_type NOT IN ('MAIN', 'CO_SCHOLASTIC') THEN v_subject_type := 'MAIN'; END IF;
         v_teacher_id := (p_data->>'teacher_id')::BIGINT;
         v_exam_name := TRIM(COALESCE(p_data->>'exam_name', ''));
         v_exam_type := UPPER(TRIM(COALESCE(p_data->>'exam_type', 'OFFLINE')));
@@ -1113,20 +1176,20 @@ BEGIN
         END IF;
 
         INSERT INTO school.academic_exam (
-            org_id, academic_year_id, academic_set_id, subject_name, teacher_id, exam_name, exam_type, exam_date, max_marks, passing_marks, status, created_by, updated_by
+            org_id, academic_year_id, term_id, academic_set_id, subject_name, subject_type, teacher_id, exam_name, exam_type, exam_date, max_marks, passing_marks, enable_grading, grading_scale, status, is_published, created_by, updated_by
         ) VALUES (
-            p_org_id, v_year_id, v_set_id, v_subject_name, COALESCE(v_teacher_id, p_user_id), v_exam_name, 
+            p_org_id, v_year_id, v_term_id, v_set_id, v_subject_name, v_subject_type, COALESCE(v_teacher_id, p_user_id), v_exam_name, 
             CASE 
                 WHEN v_exam_type IN ('OFFLINE', 'ONLINE', 'PRACTICAL', 'ORAL', 'ASSIGNMENT') THEN v_exam_type
                 ELSE 'OFFLINE'
             END, 
-            v_exam_date, v_max_marks, v_passing_marks, v_exam_status, p_user_id, p_user_id
+            v_exam_date, v_max_marks, v_passing_marks, v_enable_grading, v_grading_scale, v_exam_status, (v_exam_status = 'PUBLISHED'), p_user_id, p_user_id
         ) RETURNING exam_id INTO v_exam_id;
 
         p_response := jsonb_build_object(
             'success', TRUE,
             'message', 'Exam scheduled successfully.',
-            'data', jsonb_build_object('exam_id', v_exam_id, 'exam_name', v_exam_name, 'subject_name', v_subject_name),
+            'data', jsonb_build_object('exam_id', v_exam_id, 'exam_name', v_exam_name, 'subject_name', v_subject_name, 'term_id', v_term_id, 'enable_grading', v_enable_grading),
             'timestamp', CURRENT_TIMESTAMP
         );
         RETURN;
@@ -1139,10 +1202,21 @@ BEGIN
             RETURN;
         END IF;
 
+        v_term_id := NULLIF(p_data->>'term_id', '')::BIGINT;
+        v_subject_type := UPPER(NULLIF(TRIM(p_data->>'subject_type'), ''));
+        IF v_subject_type IS NOT NULL AND v_subject_type NOT IN ('MAIN', 'CO_SCHOLASTIC') THEN v_subject_type := NULL; END IF;
+
         UPDATE school.academic_exam
         SET
             exam_name = COALESCE(NULLIF(TRIM(p_data->>'exam_name'), ''), exam_name),
             subject_name = COALESCE(NULLIF(TRIM(p_data->>'subject_name'), ''), subject_name),
+            subject_type = COALESCE(v_subject_type, subject_type),
+            term_id = COALESCE(v_term_id, term_id),
+            enable_grading = COALESCE((p_data->>'enable_grading')::BOOLEAN, enable_grading),
+            grading_scale = CASE
+                WHEN p_data ? 'grading_scale' AND jsonb_typeof(p_data->'grading_scale') = 'array' THEN p_data->'grading_scale'
+                ELSE grading_scale
+            END,
             exam_type = COALESCE(
                 CASE 
                     WHEN UPPER(NULLIF(TRIM(p_data->>'exam_type'), '')) IN ('OFFLINE', 'ONLINE', 'PRACTICAL', 'ORAL', 'ASSIGNMENT') THEN UPPER(TRIM(p_data->>'exam_type'))
@@ -1191,8 +1265,8 @@ BEGIN
 
         v_req_teacher_id := COALESCE(NULLIF(p_data->>'teacher_id', '')::BIGINT, NULLIF(p_data->>'user_id', '')::BIGINT);
 
-        SELECT ex.max_marks, ex.teacher_id, ex.academic_set_id, ex.subject_name, s.class_teacher_id
-        INTO v_max_marks, v_exam_teacher_id, v_exam_set_id, v_exam_subject_name, v_set_class_teacher_id
+        SELECT ex.max_marks, ex.teacher_id, ex.academic_set_id, ex.subject_name, s.class_teacher_id, COALESCE(ex.enable_grading, FALSE), ex.grading_scale
+        INTO v_max_marks, v_exam_teacher_id, v_exam_set_id, v_exam_subject_name, v_set_class_teacher_id, v_enable_grading, v_grading_scale
         FROM school.academic_exam ex
         JOIN school.academic_set s ON s.academic_set_id = ex.academic_set_id AND s.org_id = ex.org_id
         WHERE ex.exam_id = v_exam_id AND ex.org_id = p_org_id AND ex.is_deleted = FALSE;
@@ -1241,18 +1315,33 @@ BEGIN
             v_grade := v_mark_item->>'grade';
 
             -- Calculate grade if not provided
-            IF v_grade IS NULL OR v_grade = '' THEN
+            IF v_grade IS NULL OR TRIM(v_grade) = '' THEN
                 IF v_is_absent THEN
                     v_grade := 'AB';
                 ELSE
                     v_percentage := (v_scored_marks / NULLIF(v_max_marks, 0)) * 100;
-                    IF v_percentage >= 90 THEN v_grade := 'A+';
-                    ELSIF v_percentage >= 80 THEN v_grade := 'A';
-                    ELSIF v_percentage >= 70 THEN v_grade := 'B+';
-                    ELSIF v_percentage >= 60 THEN v_grade := 'B';
-                    ELSIF v_percentage >= 50 THEN v_grade := 'C';
-                    ELSIF v_percentage >= 35 THEN v_grade := 'D';
-                    ELSE v_grade := 'F';
+                    IF v_enable_grading AND v_grading_scale IS NOT NULL AND jsonb_typeof(v_grading_scale) = 'array' AND jsonb_array_length(v_grading_scale) > 0 THEN
+                        v_grade := NULL;
+                        FOR v_grade_item IN
+                            SELECT * FROM jsonb_array_elements(v_grading_scale)
+                            ORDER BY COALESCE((value->>'min_percentage')::NUMERIC, 0) DESC
+                        LOOP
+                            IF v_percentage >= COALESCE((v_grade_item->>'min_percentage')::NUMERIC, 0) THEN
+                                v_grade := v_grade_item->>'grade';
+                                EXIT;
+                            END IF;
+                        END LOOP;
+                    END IF;
+
+                    IF v_grade IS NULL OR TRIM(v_grade) = '' THEN
+                        IF v_percentage >= 90 THEN v_grade := 'A+';
+                        ELSIF v_percentage >= 80 THEN v_grade := 'A';
+                        ELSIF v_percentage >= 70 THEN v_grade := 'B+';
+                        ELSIF v_percentage >= 60 THEN v_grade := 'B';
+                        ELSIF v_percentage >= 50 THEN v_grade := 'C';
+                        ELSIF v_percentage >= 35 THEN v_grade := 'D';
+                        ELSE v_grade := 'F';
+                        END IF;
                     END IF;
                 END IF;
             END IF;
@@ -1290,22 +1379,71 @@ BEGIN
         );
         RETURN;
 
-    -- PUBLISH_EXAM_MARKS / SUBMIT_EXAM_MARKS
-    ELSIF p_action IN ('PUBLISH_EXAM_MARKS', 'SUBMIT_EXAM_MARKS') THEN
-        v_exam_id := (p_data->>'exam_id')::BIGINT;
-        IF v_exam_id IS NULL OR v_exam_id <= 0 THEN
-            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_EXAM_ID_REQUIRED', 'message', 'exam_id is required.', 'timestamp', CURRENT_TIMESTAMP);
+    -- PUBLISH_EXAM_MARKS / SUBMIT_EXAM_MARKS / PUBLISH_EXAM
+    ELSIF p_action IN ('PUBLISH_EXAM_MARKS', 'SUBMIT_EXAM_MARKS', 'PUBLISH_EXAM') THEN
+        v_exam_id := NULLIF(p_data->>'exam_id', '')::BIGINT;
+        v_publish_all := COALESCE((p_data->>'publish_all_subjects')::BOOLEAN, FALSE);
+        v_set_id := NULLIF(p_data->>'academic_set_id', '')::BIGINT;
+        v_exam_name := NULLIF(TRIM(COALESCE(p_data->>'exam_name', '')), '');
+
+        IF (v_exam_id IS NULL OR v_exam_id <= 0) AND (v_set_id IS NULL OR v_exam_name IS NULL) THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_EXAM_ID_REQUIRED', 'message', 'exam_id (or academic_set_id and exam_name) is required.', 'timestamp', CURRENT_TIMESTAMP);
             RETURN;
         END IF;
 
-        UPDATE school.academic_exam
-        SET status = 'PUBLISHED', updated_at = CURRENT_TIMESTAMP, updated_by = p_user_id
-        WHERE exam_id = v_exam_id AND org_id = p_org_id;
+        IF v_exam_id IS NOT NULL AND v_exam_id > 0 THEN
+            SELECT academic_set_id, exam_name, exam_master_id
+            INTO v_exam_set_id, v_exam_name, v_exam_master_id
+            FROM school.academic_exam
+            WHERE exam_id = v_exam_id AND org_id = p_org_id AND is_deleted = FALSE;
+        ELSE
+            v_exam_set_id := v_set_id;
+        END IF;
+
+        IF v_publish_all OR v_exam_id IS NULL THEN
+            UPDATE school.academic_exam
+            SET status = 'PUBLISHED', is_published = TRUE, published_at = CURRENT_TIMESTAMP, published_by = p_user_id, updated_at = CURRENT_TIMESTAMP, updated_by = p_user_id
+            WHERE org_id = p_org_id
+              AND academic_set_id = v_exam_set_id
+              AND exam_name = v_exam_name
+              AND is_deleted = FALSE;
+
+            IF v_exam_master_id IS NOT NULL THEN
+                UPDATE school.exam_master
+                SET status = 'PUBLISHED', is_published = TRUE, published_at = CURRENT_TIMESTAMP, published_by = p_user_id, updated_at = CURRENT_TIMESTAMP, updated_by = p_user_id
+                WHERE exam_master_id = v_exam_master_id AND org_id = p_org_id;
+
+                UPDATE school.exam_subject_config
+                SET status = 'PUBLISHED', updated_at = CURRENT_TIMESTAMP, updated_by = p_user_id
+                WHERE exam_master_id = v_exam_master_id AND academic_set_id = v_exam_set_id AND org_id = p_org_id;
+            END IF;
+        ELSE
+            UPDATE school.academic_exam
+            SET status = 'PUBLISHED', is_published = TRUE, published_at = CURRENT_TIMESTAMP, published_by = p_user_id, updated_at = CURRENT_TIMESTAMP, updated_by = p_user_id
+            WHERE exam_id = v_exam_id AND org_id = p_org_id;
+
+            IF v_exam_master_id IS NOT NULL THEN
+                UPDATE school.exam_master
+                SET status = 'PUBLISHED', is_published = TRUE, published_at = CURRENT_TIMESTAMP, published_by = p_user_id, updated_at = CURRENT_TIMESTAMP, updated_by = p_user_id
+                WHERE exam_master_id = v_exam_master_id AND org_id = p_org_id
+                  AND NOT EXISTS (
+                      SELECT 1 FROM school.academic_exam ax
+                      WHERE ax.exam_master_id = v_exam_master_id AND ax.org_id = p_org_id AND ax.is_deleted = FALSE AND COALESCE(ax.is_published, FALSE) = FALSE
+                  );
+            END IF;
+        END IF;
 
         p_response := jsonb_build_object(
             'success', TRUE,
-            'message', 'Exam marks published successfully.',
-            'data', jsonb_build_object('exam_id', v_exam_id, 'status', 'PUBLISHED'),
+            'message', format('Exam results for %s have been published.', COALESCE(v_exam_name, 'Exam')),
+            'data', jsonb_build_object(
+                'exam_id', v_exam_id,
+                'exam_name', v_exam_name,
+                'academic_set_id', v_exam_set_id,
+                'publish_all_subjects', v_publish_all,
+                'status', 'PUBLISHED',
+                'is_published', TRUE
+            ),
             'timestamp', CURRENT_TIMESTAMP
         );
         RETURN;
@@ -1522,6 +1660,661 @@ BEGIN
         p_response := jsonb_build_object(
             'success', TRUE,
             'message', 'Timetable deleted successfully.',
+            'timestamp', CURRENT_TIMESTAMP
+        );
+        RETURN;
+
+    -- =========================================================================
+    -- 8. ORGANIZATION DETAILS UPDATE ACTION
+    -- =========================================================================
+    ELSIF p_action = 'UPDATE_ORGANIZATION_DETAILS' THEN
+        UPDATE school.organization
+        SET
+            organization_name = COALESCE(NULLIF(TRIM(p_data->>'organization_name'), ''), organization_name),
+            organization_logo_url = CASE
+                WHEN p_data ? 'organization_logo_url' THEN NULLIF(TRIM(p_data->>'organization_logo_url'), '')
+                ELSE organization_logo_url
+            END,
+            logo_url = CASE
+                WHEN p_data ? 'organization_logo_url' THEN COALESCE(NULLIF(TRIM(p_data->>'organization_logo_url'), ''), logo_url)
+                WHEN p_data ? 'logo_url' THEN NULLIF(TRIM(p_data->>'logo_url'), '')
+                ELSE logo_url
+            END,
+            school_image_url = CASE
+                WHEN p_data ? 'school_image_url' THEN NULLIF(TRIM(p_data->>'school_image_url'), '')
+                ELSE school_image_url
+            END,
+            affiliation_name = CASE
+                WHEN p_data ? 'affiliation_name' THEN NULLIF(TRIM(p_data->>'affiliation_name'), '')
+                ELSE affiliation_name
+            END,
+            affiliation_number = CASE
+                WHEN p_data ? 'affiliation_number' THEN NULLIF(TRIM(p_data->>'affiliation_number'), '')
+                ELSE affiliation_number
+            END,
+            address_line_1 = COALESCE(NULLIF(TRIM(p_data->>'address_line_1'), ''), address_line_1),
+            address_line_2 = COALESCE(NULLIF(TRIM(p_data->>'address_line_2'), ''), address_line_2),
+            city = COALESCE(NULLIF(TRIM(p_data->>'city'), ''), city),
+            state = COALESCE(NULLIF(TRIM(p_data->>'state'), ''), state),
+            country = COALESCE(NULLIF(TRIM(p_data->>'country'), ''), country),
+            postal_code = COALESCE(NULLIF(TRIM(p_data->>'postal_code'), ''), postal_code),
+            phone_number = COALESCE(NULLIF(TRIM(p_data->>'phone_number'), ''), phone_number),
+            email = COALESCE(NULLIF(TRIM(p_data->>'email'), ''), email),
+            website = COALESCE(NULLIF(TRIM(p_data->>'website'), ''), website),
+            updated_at = CURRENT_TIMESTAMP,
+            updated_by = p_user_id
+        WHERE org_id = p_org_id AND is_deleted = FALSE;
+
+        SELECT jsonb_build_object(
+            'org_id', o.org_id,
+            'org_code', o.org_code,
+            'organization_name', o.organization_name,
+            'logo_url', COALESCE(NULLIF(o.organization_logo_url, ''), o.logo_url),
+            'organization_logo_url', COALESCE(NULLIF(o.organization_logo_url, ''), o.logo_url),
+            'school_image_url', o.school_image_url,
+            'affiliation_name', o.affiliation_name,
+            'affiliation_number', o.affiliation_number,
+            'address_line_1', o.address_line_1,
+            'address_line_2', o.address_line_2,
+            'city', o.city,
+            'state', o.state,
+            'country', o.country,
+            'postal_code', o.postal_code,
+            'phone_number', o.phone_number,
+            'email', o.email,
+            'website', o.website
+        )
+        INTO p_response
+        FROM school.organization o
+        WHERE o.org_id = p_org_id AND o.is_deleted = FALSE
+        LIMIT 1;
+
+        p_response := jsonb_build_object(
+            'success', TRUE,
+            'message', 'Organization details updated successfully.',
+            'data', p_response,
+            'timestamp', CURRENT_TIMESTAMP
+        );
+        RETURN;
+
+    -- =========================================================================
+    -- 9. TERM MANAGEMENT ACTIONS (CREATE_TERM, UPDATE_TERM, TOGGLE_TERM_STATUS, DELETE_TERM)
+    -- =========================================================================
+    ELSIF p_action = 'CREATE_TERM' THEN
+        v_year_id := (p_data->>'academic_year_id')::BIGINT;
+        v_term_name := TRIM(COALESCE(p_data->>'term_name', ''));
+        v_term_code := NULLIF(TRIM(COALESCE(p_data->>'term_code', '')), '');
+        v_display_order := COALESCE(NULLIF(p_data->>'display_order', '')::INT, 1);
+        v_start_date := NULLIF(p_data->>'start_date', '')::DATE;
+        v_end_date := NULLIF(p_data->>'end_date', '')::DATE;
+        v_year_desc := p_data->>'description';
+        v_is_active := COALESCE((p_data->>'is_active')::BOOLEAN, TRUE);
+        v_year_status := CASE WHEN v_is_active THEN 'ACTIVE' ELSE 'INACTIVE' END;
+
+        IF v_year_id IS NULL OR v_term_name = '' THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_VALIDATION', 'message', 'academic_year_id and term_name are required.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        IF v_start_date IS NOT NULL AND v_end_date IS NOT NULL AND v_end_date < v_start_date THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_INVALID_DATE_RANGE', 'message', 'Term end date must be on or after start date.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        INSERT INTO school.academic_term (
+            org_id, academic_year_id, term_name, term_code, display_order, start_date, end_date, description, status, is_active, created_by, updated_by
+        ) VALUES (
+            p_org_id, v_year_id, v_term_name, v_term_code, v_display_order, v_start_date, v_end_date, v_year_desc, v_year_status, v_is_active, p_user_id, p_user_id
+        )
+        ON CONFLICT (org_id, academic_year_id, term_name)
+        DO UPDATE SET
+            term_code = COALESCE(EXCLUDED.term_code, school.academic_term.term_code),
+            display_order = EXCLUDED.display_order,
+            start_date = COALESCE(EXCLUDED.start_date, school.academic_term.start_date),
+            end_date = COALESCE(EXCLUDED.end_date, school.academic_term.end_date),
+            description = COALESCE(EXCLUDED.description, school.academic_term.description),
+            status = EXCLUDED.status,
+            is_active = EXCLUDED.is_active,
+            is_deleted = FALSE,
+            updated_at = CURRENT_TIMESTAMP,
+            updated_by = p_user_id
+        RETURNING term_id INTO v_term_id;
+
+        p_response := jsonb_build_object(
+            'success', TRUE,
+            'message', format('Term "%s" created successfully.', v_term_name),
+            'data', jsonb_build_object('term_id', v_term_id, 'term_name', v_term_name, 'academic_year_id', v_year_id, 'status', v_year_status, 'is_active', v_is_active),
+            'timestamp', CURRENT_TIMESTAMP
+        );
+        RETURN;
+
+    ELSIF p_action = 'UPDATE_TERM' THEN
+        v_term_id := NULLIF(p_data->>'term_id', '')::BIGINT;
+        IF v_term_id IS NULL OR v_term_id <= 0 THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_TERM_ID_REQUIRED', 'message', 'term_id is required.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        v_is_active := (p_data->>'is_active')::BOOLEAN;
+        v_year_status := UPPER(NULLIF(TRIM(p_data->>'status'), ''));
+        IF v_is_active IS NOT NULL AND v_year_status IS NULL THEN
+            v_year_status := CASE WHEN v_is_active THEN 'ACTIVE' ELSE 'INACTIVE' END;
+        ELSIF v_year_status IN ('ACTIVE', 'INACTIVE') AND v_is_active IS NULL THEN
+            v_is_active := (v_year_status = 'ACTIVE');
+        END IF;
+
+        UPDATE school.academic_term
+        SET
+            term_name = COALESCE(NULLIF(TRIM(p_data->>'term_name'), ''), term_name),
+            term_code = COALESCE(NULLIF(TRIM(p_data->>'term_code'), ''), term_code),
+            display_order = COALESCE(NULLIF(p_data->>'display_order', '')::INT, display_order),
+            start_date = COALESCE(NULLIF(p_data->>'start_date', '')::DATE, start_date),
+            end_date = COALESCE(NULLIF(p_data->>'end_date', '')::DATE, end_date),
+            description = COALESCE(p_data->>'description', description),
+            status = COALESCE(v_year_status, status),
+            is_active = COALESCE(v_is_active, is_active),
+            updated_at = CURRENT_TIMESTAMP,
+            updated_by = p_user_id
+        WHERE term_id = v_term_id AND org_id = p_org_id AND is_deleted = FALSE;
+
+        p_response := jsonb_build_object(
+            'success', TRUE,
+            'message', 'Term updated successfully.',
+            'data', jsonb_build_object('term_id', v_term_id),
+            'timestamp', CURRENT_TIMESTAMP
+        );
+        RETURN;
+
+    ELSIF p_action = 'TOGGLE_TERM_STATUS' THEN
+        v_term_id := NULLIF(p_data->>'term_id', '')::BIGINT;
+        IF v_term_id IS NULL OR v_term_id <= 0 THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_TERM_ID_REQUIRED', 'message', 'term_id is required.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        UPDATE school.academic_term
+        SET
+            is_active = COALESCE((p_data->>'is_active')::BOOLEAN, NOT is_active),
+            status = CASE WHEN COALESCE((p_data->>'is_active')::BOOLEAN, NOT is_active) THEN 'ACTIVE' ELSE 'INACTIVE' END,
+            updated_at = CURRENT_TIMESTAMP,
+            updated_by = p_user_id
+        WHERE term_id = v_term_id AND org_id = p_org_id AND is_deleted = FALSE
+        RETURNING is_active, status INTO v_is_active, v_year_status;
+
+        p_response := jsonb_build_object(
+            'success', TRUE,
+            'message', format('Term marked as %s.', v_year_status),
+            'data', jsonb_build_object('term_id', v_term_id, 'is_active', v_is_active, 'status', v_year_status),
+            'timestamp', CURRENT_TIMESTAMP
+        );
+        RETURN;
+
+    ELSIF p_action = 'DELETE_TERM' THEN
+        v_term_id := NULLIF(p_data->>'term_id', '')::BIGINT;
+        UPDATE school.academic_term
+        SET is_deleted = TRUE, is_active = FALSE, status = 'INACTIVE', updated_at = CURRENT_TIMESTAMP, updated_by = p_user_id
+        WHERE term_id = v_term_id AND org_id = p_org_id;
+
+        p_response := jsonb_build_object(
+            'success', TRUE,
+            'message', 'Term deleted successfully.',
+            'data', jsonb_build_object('term_id', v_term_id, 'is_deleted', TRUE),
+            'timestamp', CURRENT_TIMESTAMP
+        );
+        RETURN;
+
+    -- =========================================================================
+    -- 10. REPORT CARD GENERATION & PUBLISHING ACTIONS
+    -- =========================================================================
+    ELSIF p_action = 'GENERATE_REPORT_CARDS' THEN
+        v_year_id := NULLIF(p_data->>'academic_year_id', '')::BIGINT;
+        v_set_id := NULLIF(p_data->>'academic_set_id', '')::BIGINT;
+        v_term_id := NULLIF(p_data->>'term_id', '')::BIGINT;
+
+        IF v_year_id IS NULL OR v_set_id IS NULL OR v_term_id IS NULL THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_VALIDATION', 'message', 'academic_year_id, academic_set_id, and term_id are required.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        -- Load Organization
+        SELECT
+            o.org_id, o.org_code, o.organization_name,
+            COALESCE(NULLIF(o.organization_logo_url, ''), o.logo_url) AS logo_url,
+            o.school_image_url, o.affiliation_name, o.affiliation_number,
+            o.address_line_1, o.address_line_2, o.city, o.state, o.country, o.postal_code,
+            o.phone_number, o.email, o.website
+        INTO v_org_rec
+        FROM school.organization o
+        WHERE o.org_id = p_org_id AND o.is_deleted = FALSE
+        LIMIT 1;
+
+        -- Load Academic Year
+        SELECT academic_year_id, year_name, start_date, end_date
+        INTO v_year_rec
+        FROM school.academic_year
+        WHERE academic_year_id = v_year_id AND org_id = p_org_id AND is_deleted = FALSE;
+
+        -- Load Term
+        SELECT term_id, term_name, term_code, start_date, end_date
+        INTO v_term_rec
+        FROM school.academic_term
+        WHERE term_id = v_term_id AND org_id = p_org_id AND is_deleted = FALSE;
+
+        IF v_term_rec.term_id IS NULL THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_TERM_NOT_FOUND', 'message', 'Selected term not found.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        -- Load Academic Set & Class
+        SELECT s.academic_set_id, s.class_id, COALESCE(cm.class_name, 'Class ' || s.class_id) AS class_name, s.section,
+               COALESCE(td.full_name, TRIM(CONCAT(COALESCE(td.first_name, ''), ' ', COALESCE(td.last_name, '')))) AS class_teacher_name
+        INTO v_set_rec
+        FROM school.academic_set s
+        LEFT JOIN school.class_master cm ON s.class_id = cm.class_id AND s.org_id = cm.org_id
+        LEFT JOIN school.teacher_details td ON s.class_teacher_id = td.teacher_id AND s.org_id = td.org_id
+        WHERE s.academic_set_id = v_set_id AND s.org_id = p_org_id AND s.is_deleted = FALSE;
+
+        IF v_set_rec.academic_set_id IS NULL THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_SET_NOT_FOUND', 'message', 'Academic set not found.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        -- Distinct published exams in this term + set
+        SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+            'exam_name', ex.exam_name,
+            'exam_type', ex.exam_type,
+            'exam_date', ex.exam_date
+        )), '[]'::jsonb)
+        INTO v_exams_list
+        FROM school.academic_exam ex
+        WHERE ex.org_id = p_org_id
+          AND ex.academic_year_id = v_year_id
+          AND ex.academic_set_id = v_set_id
+          AND ex.term_id = v_term_id
+          AND ex.is_deleted = FALSE
+          AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED');
+
+        -- Resolve grading legend from published exams in this term or default
+        SELECT (ARRAY_AGG(ex.grading_scale) FILTER (WHERE ex.grading_scale IS NOT NULL AND jsonb_typeof(ex.grading_scale) = 'array'))[1]
+        INTO v_grading_legend
+        FROM school.academic_exam ex
+        WHERE ex.org_id = p_org_id
+          AND ex.academic_year_id = v_year_id
+          AND ex.academic_set_id = v_set_id
+          AND ex.term_id = v_term_id
+          AND ex.is_deleted = FALSE
+          AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED');
+
+        IF v_grading_legend IS NULL THEN
+            v_grading_legend := '[
+                {"grade":"A+","min_percentage":90,"max_percentage":100},
+                {"grade":"A","min_percentage":80,"max_percentage":89},
+                {"grade":"B+","min_percentage":70,"max_percentage":79},
+                {"grade":"B","min_percentage":60,"max_percentage":69},
+                {"grade":"C","min_percentage":50,"max_percentage":59},
+                {"grade":"D","min_percentage":35,"max_percentage":49},
+                {"grade":"F","min_percentage":0,"max_percentage":34}
+            ]'::jsonb;
+        END IF;
+
+        v_att_start := COALESCE(v_term_rec.start_date, v_year_rec.start_date, CURRENT_DATE - INTERVAL '180 days');
+        v_att_end := COALESCE(v_term_rec.end_date, v_year_rec.end_date, CURRENT_DATE);
+
+        -- Working days count from attendance_header for this class/section in date range
+        SELECT COUNT(DISTINCT h.attendance_date)::INT
+        INTO v_total_working_days
+        FROM school.attendance_header h
+        LEFT JOIN school.class_section sec ON sec.class_section_id = h.section_id AND sec.org_id = h.org_id
+        WHERE h.org_id = p_org_id
+          AND h.class_id = v_set_rec.class_id
+          AND (h.section_id = 0 OR LOWER(COALESCE(sec.section_name, '')) = LOWER(v_set_rec.section) OR h.section_id::TEXT = v_set_id::TEXT)
+          AND h.attendance_date BETWEEN v_att_start AND v_att_end
+          AND h.is_deleted = FALSE;
+
+        v_rc_count := 0;
+
+        -- Loop through enrolled students in this academic set
+        FOR v_stu_rec IN
+            SELECT
+                e.student_id,
+                COALESCE(e.roll_number, sm.roll_no) AS roll_number,
+                sm.student_code,
+                sm.registration_no,
+                adm.application_no,
+                TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)) AS student_name,
+                adm.father_name,
+                adm.mother_name,
+                adm.guardian_name,
+                COALESCE(adm.father_mobile, adm.mother_mobile, adm.guardian_mobile) AS parent_phone,
+                adm.dob,
+                adm.gender,
+                adm.student_photo
+            FROM school.student_enrollment e
+            JOIN school.student_master sm ON e.student_id = sm.student_id AND e.org_id = sm.org_id
+            LEFT JOIN school.admission_application adm ON sm.admission_id = adm.id AND sm.org_id = adm.org_id
+            WHERE e.org_id = p_org_id
+              AND e.academic_year_id = v_year_id
+              AND e.academic_set_id = v_set_id
+              AND e.is_deleted = FALSE
+            ORDER BY COALESCE(e.roll_number, sm.roll_no) ASC, adm.student_first_name ASC
+        LOOP
+            -- Scholastic (MAIN) subjects performance across published exams in this term
+            WITH main_rows AS (
+                SELECT
+                    ex.subject_name,
+                    jsonb_agg(
+                        jsonb_build_object(
+                            'exam_id', ex.exam_id,
+                            'exam_name', ex.exam_name,
+                            'exam_date', ex.exam_date,
+                            'max_marks', ex.max_marks,
+                            'passing_marks', ex.passing_marks,
+                            'scored_marks', COALESCE(m.scored_marks, 0),
+                            'is_absent', COALESCE(m.is_absent, FALSE),
+                            'grade', COALESCE(m.grade, '')
+                        ) ORDER BY ex.exam_date ASC, ex.exam_id ASC
+                    ) AS exams,
+                    SUM(ex.max_marks) AS subject_max,
+                    SUM(CASE WHEN COALESCE(m.is_absent, FALSE) THEN 0 ELSE COALESCE(m.scored_marks, 0) END) AS subject_obtained
+                FROM school.academic_exam ex
+                LEFT JOIN school.student_exam_marks m
+                    ON m.exam_id = ex.exam_id AND m.student_id = v_stu_rec.student_id AND m.org_id = ex.org_id AND m.is_deleted = FALSE
+                WHERE ex.org_id = p_org_id
+                  AND ex.academic_year_id = v_year_id
+                  AND ex.academic_set_id = v_set_id
+                  AND ex.term_id = v_term_id
+                  AND ex.is_deleted = FALSE
+                  AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED')
+                  AND COALESCE(ex.subject_type, 'MAIN') = 'MAIN'
+                GROUP BY ex.subject_name
+            )
+            SELECT
+                COALESCE(jsonb_agg(
+                    jsonb_build_object(
+                        'subject_name', mr.subject_name,
+                        'exams', mr.exams,
+                        'max_marks', mr.subject_max,
+                        'obtained_marks', mr.subject_obtained,
+                        'percentage', CASE WHEN mr.subject_max > 0 THEN ROUND((mr.subject_obtained / mr.subject_max) * 100, 1) ELSE 0 END,
+                        'grade', CASE
+                            WHEN mr.subject_max <= 0 THEN '—'
+                            WHEN (mr.subject_obtained / mr.subject_max) * 100 >= 90 THEN 'A+'
+                            WHEN (mr.subject_obtained / mr.subject_max) * 100 >= 80 THEN 'A'
+                            WHEN (mr.subject_obtained / mr.subject_max) * 100 >= 70 THEN 'B+'
+                            WHEN (mr.subject_obtained / mr.subject_max) * 100 >= 60 THEN 'B'
+                            WHEN (mr.subject_obtained / mr.subject_max) * 100 >= 50 THEN 'C'
+                            WHEN (mr.subject_obtained / mr.subject_max) * 100 >= 35 THEN 'D'
+                            ELSE 'F'
+                        END
+                    ) ORDER BY mr.subject_name ASC
+                ), '[]'::jsonb),
+                COALESCE(SUM(mr.subject_max), 0),
+                COALESCE(SUM(mr.subject_obtained), 0)
+            INTO v_scholastic_subjects, v_total_max, v_total_obtained
+            FROM main_rows mr;
+
+            -- Co-Scholastic subjects performance
+            SELECT COALESCE(jsonb_agg(
+                jsonb_build_object(
+                    'subject_name', cs.subject_name,
+                    'exam_name', cs.exam_name,
+                    'max_marks', cs.max_marks,
+                    'scored_marks', cs.scored_marks,
+                    'grade', cs.grade,
+                    'remarks', cs.remarks
+                ) ORDER BY cs.subject_name ASC
+            ), '[]'::jsonb)
+            INTO v_co_scholastic_subjects
+            FROM (
+                SELECT DISTINCT ON (ex.subject_name)
+                    ex.subject_name,
+                    ex.exam_name,
+                    ex.max_marks,
+                    COALESCE(m.scored_marks, 0) AS scored_marks,
+                    COALESCE(NULLIF(TRIM(m.grade), ''), CASE
+                        WHEN COALESCE(m.is_absent, FALSE) THEN 'AB'
+                        WHEN ex.max_marks > 0 AND (COALESCE(m.scored_marks, 0) / ex.max_marks) * 100 >= 90 THEN 'A+'
+                        WHEN ex.max_marks > 0 AND (COALESCE(m.scored_marks, 0) / ex.max_marks) * 100 >= 80 THEN 'A'
+                        WHEN ex.max_marks > 0 AND (COALESCE(m.scored_marks, 0) / ex.max_marks) * 100 >= 70 THEN 'B+'
+                        WHEN ex.max_marks > 0 AND (COALESCE(m.scored_marks, 0) / ex.max_marks) * 100 >= 60 THEN 'B'
+                        WHEN ex.max_marks > 0 AND (COALESCE(m.scored_marks, 0) / ex.max_marks) * 100 >= 50 THEN 'C'
+                        ELSE 'A'
+                    END) AS grade,
+                    COALESCE(m.remarks, '') AS remarks
+                FROM school.academic_exam ex
+                LEFT JOIN school.student_exam_marks m
+                    ON m.exam_id = ex.exam_id AND m.student_id = v_stu_rec.student_id AND m.org_id = ex.org_id AND m.is_deleted = FALSE
+                WHERE ex.org_id = p_org_id
+                  AND ex.academic_year_id = v_year_id
+                  AND ex.academic_set_id = v_set_id
+                  AND ex.term_id = v_term_id
+                  AND ex.is_deleted = FALSE
+                  AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED')
+                  AND ex.subject_type = 'CO_SCHOLASTIC'
+                ORDER BY ex.subject_name ASC, ex.exam_date DESC
+            ) cs;
+
+            -- Overall percentage & grade
+            v_overall_pct := CASE WHEN v_total_max > 0 THEN ROUND((v_total_obtained / v_total_max) * 100, 2) ELSE 0 END;
+            v_overall_grade := NULL;
+            IF v_total_max > 0 THEN
+                FOR v_grade_item IN
+                    SELECT * FROM jsonb_array_elements(v_grading_legend)
+                    ORDER BY COALESCE((value->>'min_percentage')::NUMERIC, 0) DESC
+                LOOP
+                    IF v_overall_pct >= COALESCE((v_grade_item->>'min_percentage')::NUMERIC, 0) THEN
+                        v_overall_grade := v_grade_item->>'grade';
+                        EXIT;
+                    END IF;
+                END LOOP;
+            END IF;
+            IF v_overall_grade IS NULL THEN
+                v_overall_grade := CASE
+                    WHEN v_total_max <= 0 THEN '—'
+                    WHEN v_overall_pct >= 90 THEN 'A+'
+                    WHEN v_overall_pct >= 80 THEN 'A'
+                    WHEN v_overall_pct >= 70 THEN 'B+'
+                    WHEN v_overall_pct >= 60 THEN 'B'
+                    WHEN v_overall_pct >= 50 THEN 'C'
+                    WHEN v_overall_pct >= 35 THEN 'D'
+                    ELSE 'F'
+                END;
+            END IF;
+
+            -- Student attendance summary
+            SELECT COALESCE(SUM(
+                CASE
+                    WHEN d.morning_status = 'ABSENT' AND d.afternoon_status = 'ABSENT' THEN 1.0
+                    WHEN d.morning_status = 'ABSENT' OR d.afternoon_status = 'ABSENT' THEN 0.5
+                    WHEN d.status_id = 2 THEN 1.0
+                    ELSE 0.0
+                END
+            ), 0)
+            INTO v_absent_days
+            FROM school.attendance_details d
+            JOIN school.attendance_header h ON h.id = d.attendance_header_id AND h.org_id = d.org_id
+            WHERE d.org_id = p_org_id
+              AND d.student_id = v_stu_rec.student_id
+              AND d.is_deleted = FALSE
+              AND h.is_deleted = FALSE
+              AND h.attendance_date BETWEEN v_att_start AND v_att_end;
+
+            v_present_days := GREATEST(0, COALESCE(v_total_working_days, 0) - COALESCE(v_absent_days, 0));
+            v_att_pct := CASE WHEN COALESCE(v_total_working_days, 0) > 0 THEN ROUND((v_present_days / v_total_working_days) * 100, 1) ELSE 0 END;
+
+            v_report_data := jsonb_build_object(
+                'organization', jsonb_build_object(
+                    'org_id', v_org_rec.org_id,
+                    'organization_name', v_org_rec.organization_name,
+                    'organization_logo_url', v_org_rec.logo_url,
+                    'school_image_url', v_org_rec.school_image_url,
+                    'affiliation_name', v_org_rec.affiliation_name,
+                    'affiliation_number', v_org_rec.affiliation_number,
+                    'address_line_1', v_org_rec.address_line_1,
+                    'address_line_2', v_org_rec.address_line_2,
+                    'city', v_org_rec.city,
+                    'state', v_org_rec.state,
+                    'country', v_org_rec.country,
+                    'postal_code', v_org_rec.postal_code,
+                    'phone_number', v_org_rec.phone_number,
+                    'email', v_org_rec.email,
+                    'website', v_org_rec.website
+                ),
+                'student', jsonb_build_object(
+                    'student_id', v_stu_rec.student_id,
+                    'student_name', v_stu_rec.student_name,
+                    'admission_number', COALESCE(v_stu_rec.registration_no, v_stu_rec.application_no, v_stu_rec.student_code),
+                    'student_code', v_stu_rec.student_code,
+                    'roll_number', v_stu_rec.roll_number,
+                    'class_id', v_set_rec.class_id,
+                    'class_name', v_set_rec.class_name,
+                    'section', v_set_rec.section,
+                    'academic_year', v_year_rec.year_name,
+                    'father_name', v_stu_rec.father_name,
+                    'mother_name', v_stu_rec.mother_name,
+                    'guardian_name', v_stu_rec.guardian_name,
+                    'parent_phone', v_stu_rec.parent_phone,
+                    'class_teacher_name', v_set_rec.class_teacher_name
+                ),
+                'term', jsonb_build_object(
+                    'term_id', v_term_rec.term_id,
+                    'term_name', v_term_rec.term_name,
+                    'term_code', v_term_rec.term_code
+                ),
+                'exams_list', v_exams_list,
+                'scholastic_subjects', v_scholastic_subjects,
+                'co_scholastic_subjects', v_co_scholastic_subjects,
+                'attendance_summary', jsonb_build_object(
+                    'total_working_days', COALESCE(v_total_working_days, 0),
+                    'present_days', v_present_days,
+                    'absent_days', COALESCE(v_absent_days, 0),
+                    'attendance_percentage', v_att_pct
+                ),
+                'grading_scale', v_grading_legend,
+                'overall_result', jsonb_build_object(
+                    'total_max_marks', v_total_max,
+                    'total_obtained_marks', v_total_obtained,
+                    'percentage', v_overall_pct,
+                    'overall_grade', v_overall_grade
+                )
+            );
+
+            INSERT INTO school.student_report_card (
+                org_id, academic_year_id, term_id, academic_set_id, class_id, section, student_id,
+                total_max_marks, total_obtained_marks, percentage, overall_grade,
+                total_working_days, present_days, absent_days, attendance_percentage,
+                report_data, status, is_published, generated_at, generated_by
+            ) VALUES (
+                p_org_id, v_year_id, v_term_id, v_set_id, v_set_rec.class_id, v_set_rec.section, v_stu_rec.student_id,
+                v_total_max, v_total_obtained, v_overall_pct, v_overall_grade,
+                COALESCE(v_total_working_days, 0), v_present_days, COALESCE(v_absent_days, 0), v_att_pct,
+                v_report_data, 'GENERATED', FALSE, CURRENT_TIMESTAMP, p_user_id
+            )
+            ON CONFLICT (org_id, academic_year_id, term_id, student_id)
+            DO UPDATE SET
+                academic_set_id = EXCLUDED.academic_set_id,
+                class_id = EXCLUDED.class_id,
+                section = EXCLUDED.section,
+                total_max_marks = EXCLUDED.total_max_marks,
+                total_obtained_marks = EXCLUDED.total_obtained_marks,
+                percentage = EXCLUDED.percentage,
+                overall_grade = EXCLUDED.overall_grade,
+                total_working_days = EXCLUDED.total_working_days,
+                present_days = EXCLUDED.present_days,
+                absent_days = EXCLUDED.absent_days,
+                attendance_percentage = EXCLUDED.attendance_percentage,
+                report_data = EXCLUDED.report_data,
+                status = 'GENERATED',
+                is_published = FALSE,
+                generated_at = CURRENT_TIMESTAMP,
+                generated_by = p_user_id,
+                is_deleted = FALSE,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING report_card_id INTO v_report_card_id;
+
+            v_rc_count := v_rc_count + 1;
+        END LOOP;
+
+        -- Compute Class Rank for generated report cards in this set & term
+        v_rank_num := 0;
+        v_stu_idx := 0;
+        v_prev_pct := -1;
+        FOR v_rank_rec IN
+            SELECT report_card_id, percentage, total_obtained_marks
+            FROM school.student_report_card
+            WHERE org_id = p_org_id
+              AND academic_year_id = v_year_id
+              AND academic_set_id = v_set_id
+              AND term_id = v_term_id
+              AND is_deleted = FALSE
+            ORDER BY percentage DESC, total_obtained_marks DESC, student_id ASC
+        LOOP
+            v_stu_idx := v_stu_idx + 1;
+            IF v_rank_rec.percentage <> v_prev_pct THEN
+                v_rank_num := v_stu_idx;
+                v_prev_pct := v_rank_rec.percentage;
+            END IF;
+
+            UPDATE school.student_report_card
+            SET
+                class_rank = v_rank_num,
+                report_data = jsonb_set(report_data, '{overall_result,rank}', to_jsonb(v_rank_num), TRUE)
+            WHERE report_card_id = v_rank_rec.report_card_id AND org_id = p_org_id;
+        END LOOP;
+
+        p_response := jsonb_build_object(
+            'success', TRUE,
+            'message', format('Generated %s report card(s) for %s (%s - %s).', v_rc_count, v_term_rec.term_name, v_set_rec.class_name, v_set_rec.section),
+            'data', jsonb_build_object(
+                'generated_count', v_rc_count,
+                'academic_year_id', v_year_id,
+                'academic_set_id', v_set_id,
+                'term_id', v_term_id,
+                'term_name', v_term_rec.term_name
+            ),
+            'timestamp', CURRENT_TIMESTAMP
+        );
+        RETURN;
+
+    ELSIF p_action = 'PUBLISH_REPORT_CARDS' THEN
+        v_year_id := NULLIF(p_data->>'academic_year_id', '')::BIGINT;
+        v_set_id := NULLIF(p_data->>'academic_set_id', '')::BIGINT;
+        v_term_id := NULLIF(p_data->>'term_id', '')::BIGINT;
+
+        IF v_year_id IS NULL OR v_set_id IS NULL OR v_term_id IS NULL THEN
+            p_response := jsonb_build_object('success', FALSE, 'error_code', 'ERR_VALIDATION', 'message', 'academic_year_id, academic_set_id, and term_id are required.', 'timestamp', CURRENT_TIMESTAMP);
+            RETURN;
+        END IF;
+
+        SELECT term_name INTO v_term_name
+        FROM school.academic_term
+        WHERE term_id = v_term_id AND org_id = p_org_id AND is_deleted = FALSE;
+
+        UPDATE school.student_report_card
+        SET
+            status = 'PUBLISHED',
+            is_published = TRUE,
+            published_at = CURRENT_TIMESTAMP,
+            published_by = p_user_id,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = p_org_id
+          AND academic_year_id = v_year_id
+          AND academic_set_id = v_set_id
+          AND term_id = v_term_id
+          AND is_deleted = FALSE;
+
+        GET DIAGNOSTICS v_pub_count = ROW_COUNT;
+
+        p_response := jsonb_build_object(
+            'success', TRUE,
+            'message', format('Published %s report card(s) for %s.', v_pub_count, COALESCE(v_term_name, 'Term')),
+            'data', jsonb_build_object(
+                'published_count', v_pub_count,
+                'academic_year_id', v_year_id,
+                'academic_set_id', v_set_id,
+                'term_id', v_term_id,
+                'term_name', COALESCE(v_term_name, 'Term')
+            ),
             'timestamp', CURRENT_TIMESTAMP
         );
         RETURN;

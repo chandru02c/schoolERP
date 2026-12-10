@@ -41,6 +41,7 @@ DECLARE
     v_data              JSONB := '[]'::jsonb;
     v_summary           JSONB := '{}'::jsonb;
     v_student_obj       JSONB;
+    v_org_obj           JSONB := '{}'::jsonb;
 BEGIN
     v_action := UPPER(TRIM(COALESCE(p_action, 'GET_STUDENT_FEES')));
 
@@ -52,6 +53,28 @@ BEGIN
             'message', 'Organization ID (org_id) is mandatory.'
         );
     END IF;
+
+    -- Fetch Organization branding for fee receipts
+    SELECT COALESCE(jsonb_build_object(
+        'org_id', o.org_id,
+        'organization_name', o.organization_name,
+        'organization_logo_url', COALESCE(NULLIF(TRIM(o.organization_logo_url), ''), o.logo_url),
+        'logo_url', COALESCE(NULLIF(TRIM(o.organization_logo_url), ''), o.logo_url),
+        'school_image_url', o.school_image_url,
+        'affiliation_name', o.affiliation_name,
+        'affiliation_number', o.affiliation_number,
+        'address_line_1', o.address_line_1,
+        'address_line_2', o.address_line_2,
+        'city', o.city,
+        'state', o.state,
+        'postal_code', o.postal_code,
+        'phone_number', o.phone_number,
+        'email', o.email
+    ), '{}'::jsonb)
+    INTO v_org_obj
+    FROM school.organization o
+    WHERE o.org_id = p_org_id AND o.is_deleted = FALSE
+    LIMIT 1;
 
     -- 2. Resolve Target Academic Year
     v_year_param := NULLIF(TRIM(COALESCE(p_params->>'academic_year', p_params->>'year_name', '')), '');
@@ -98,6 +121,28 @@ BEGIN
                 'transport_fee', fs.transport_fee,
                 'other_fee', fs.other_fee,
                 'fee_breakdown', fs.fee_breakdown,
+                'fee_items', COALESCE((
+                    SELECT jsonb_agg(
+                        jsonb_build_object(
+                            'fee_item_id', cfi.fee_item_id,
+                            'org_id', cfi.org_id,
+                            'academic_year_id', cfi.academic_year_id,
+                            'class_id', cfi.class_id,
+                            'fee_name', cfi.fee_name,
+                            'fee_category', cfi.fee_category,
+                            'amount', cfi.amount,
+                            'due_date', cfi.due_date,
+                            'notes', cfi.notes,
+                            'status', cfi.status,
+                            'is_active', cfi.is_active
+                        ) ORDER BY cfi.due_date ASC NULLS LAST, cfi.fee_item_id ASC
+                    )
+                    FROM school.class_fee_item cfi
+                    WHERE cfi.org_id = fs.org_id
+                      AND cfi.academic_year_id = fs.academic_year_id
+                      AND cfi.class_id = fs.class_id
+                      AND cfi.is_deleted = FALSE
+                ), '[]'::jsonb),
                 'due_date', fs.due_date,
                 'description', fs.description,
                 'status', fs.status,
@@ -114,6 +159,47 @@ BEGIN
           AND fs.is_deleted = FALSE
           AND (v_target_year_id IS NULL OR fs.academic_year_id = v_target_year_id)
           AND (p_class_id IS NULL OR fs.class_id = p_class_id);
+
+        RETURN jsonb_build_object(
+            'success', TRUE,
+            'action', v_action,
+            'academic_year_id', v_target_year_id,
+            'year_name', v_target_year_name,
+            'data', v_data
+        );
+
+    -- =========================================================================
+    -- 1B. GET_CLASS_FEE_ITEMS (Class Module Fee Structure Items)
+    -- =========================================================================
+    ELSIF v_action = 'GET_CLASS_FEE_ITEMS' THEN
+        SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'fee_item_id', cfi.fee_item_id,
+                'org_id', cfi.org_id,
+                'fee_structure_id', cfi.fee_structure_id,
+                'academic_year_id', cfi.academic_year_id,
+                'year_name', ay.year_name,
+                'class_id', cfi.class_id,
+                'class_name', cm.class_name,
+                'fee_name', cfi.fee_name,
+                'fee_category', cfi.fee_category,
+                'amount', cfi.amount,
+                'due_date', cfi.due_date,
+                'notes', cfi.notes,
+                'status', cfi.status,
+                'is_active', cfi.is_active,
+                'created_at', cfi.created_at,
+                'updated_at', cfi.updated_at
+            ) ORDER BY cfi.due_date ASC NULLS LAST, cfi.fee_item_id ASC
+        ), '[]'::jsonb)
+        INTO v_data
+        FROM school.class_fee_item cfi
+        JOIN school.class_master cm ON cm.class_id = cfi.class_id AND cm.org_id = cfi.org_id AND cm.is_deleted = FALSE
+        JOIN school.academic_year ay ON ay.academic_year_id = cfi.academic_year_id AND ay.org_id = cfi.org_id AND ay.is_deleted = FALSE
+        WHERE cfi.org_id = p_org_id
+          AND cfi.is_deleted = FALSE
+          AND (p_academic_year_id IS NULL OR cfi.academic_year_id = p_academic_year_id)
+          AND (p_class_id IS NULL OR cfi.class_id = p_class_id);
 
         RETURN jsonb_build_object(
             'success', TRUE,
@@ -155,15 +241,21 @@ BEGIN
                 COALESCE(cm.class_name, adm.admission_class, sm.class_id) AS class_name,
                 COALESCE(cs.section_name, aset.section, sm.section_id, adm.section, '') AS section_name,
                 fs.fee_structure_id,
-                COALESCE(fs.total_fee, 0)::NUMERIC(12,2) AS total_fees,
+                sfa.assignment_id,
+                COALESCE(sfa.discount_amount, 0)::NUMERIC(12,2) AS discount_amount,
+                GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0)::NUMERIC(12,2) AS total_fees,
                 fs.due_date,
+                fs.fee_breakdown AS fee_items,
                 COALESCE(pay.paid_amount, 0)::NUMERIC(12,2) AS paid_amount,
-                GREATEST(COALESCE(fs.total_fee, 0) - COALESCE(pay.paid_amount, 0), 0)::NUMERIC(12,2) AS balance_amount,
+                GREATEST(
+                    GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) - COALESCE(pay.paid_amount, 0),
+                    0
+                )::NUMERIC(12,2) AS balance_amount,
                 COALESCE(pay.payment_count, 0)::INT AS payment_count,
                 pay.last_payment_date,
                 CASE
-                    WHEN COALESCE(fs.total_fee, 0) <= 0 THEN 'Unassigned'
-                    WHEN COALESCE(pay.paid_amount, 0) >= fs.total_fee THEN 'Paid'
+                    WHEN GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) <= 0 THEN 'Unassigned'
+                    WHEN COALESCE(pay.paid_amount, 0) >= GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) THEN 'Paid'
                     WHEN COALESCE(pay.paid_amount, 0) > 0 THEN 'Partial'
                     WHEN fs.due_date IS NOT NULL AND fs.due_date < CURRENT_DATE THEN 'Overdue'
                     ELSE 'Pending'
@@ -203,10 +295,16 @@ BEGIN
                  LOWER(TRIM(cs.section_name)) = LOWER(TRIM(COALESCE(aset.section, sm.section_id)))
                  OR cs.class_section_id::TEXT = sm.section_id::TEXT
              )
+            LEFT JOIN school.student_fee_assignment sfa
+              ON sfa.org_id = sm.org_id
+             AND sfa.academic_year_id = v_target_year_id
+             AND sfa.student_id = sm.student_id
+             AND sfa.is_deleted = FALSE
+             AND sfa.status = 'ACTIVE'
             LEFT JOIN school.fee_structure fs
               ON fs.org_id = sm.org_id
              AND fs.academic_year_id = v_target_year_id
-             AND fs.class_id = cm.class_id
+             AND fs.class_id = COALESCE(sfa.class_id, cm.class_id)
              AND fs.is_deleted = FALSE
              AND fs.is_active = TRUE
             LEFT JOIN (
@@ -286,15 +384,21 @@ BEGIN
                 COALESCE(cm.class_name, adm.admission_class, sm.class_id) AS class_name,
                 COALESCE(cs.section_name, aset.section, sm.section_id, adm.section, '') AS section_name,
                 fs.fee_structure_id,
-                COALESCE(fs.total_fee, 0)::NUMERIC(12,2) AS total_fees,
+                sfa.assignment_id,
+                COALESCE(sfa.discount_amount, 0)::NUMERIC(12,2) AS discount_amount,
+                GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0)::NUMERIC(12,2) AS total_fees,
                 fs.due_date,
+                fs.fee_breakdown AS fee_items,
                 COALESCE(pay.paid_amount, 0)::NUMERIC(12,2) AS paid_amount,
-                GREATEST(COALESCE(fs.total_fee, 0) - COALESCE(pay.paid_amount, 0), 0)::NUMERIC(12,2) AS balance_amount,
+                GREATEST(
+                    GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) - COALESCE(pay.paid_amount, 0),
+                    0
+                )::NUMERIC(12,2) AS balance_amount,
                 COALESCE(pay.payment_count, 0)::INT AS payment_count,
                 pay.last_payment_date,
                 CASE
-                    WHEN COALESCE(fs.total_fee, 0) <= 0 THEN 'Unassigned'
-                    WHEN COALESCE(pay.paid_amount, 0) >= fs.total_fee THEN 'Paid'
+                    WHEN GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) <= 0 THEN 'Unassigned'
+                    WHEN COALESCE(pay.paid_amount, 0) >= GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) THEN 'Paid'
                     WHEN COALESCE(pay.paid_amount, 0) > 0 THEN 'Partial'
                     WHEN fs.due_date IS NOT NULL AND fs.due_date < CURRENT_DATE THEN 'Overdue'
                     ELSE 'Pending'
@@ -334,10 +438,16 @@ BEGIN
                  LOWER(TRIM(cs.section_name)) = LOWER(TRIM(COALESCE(aset.section, sm.section_id)))
                  OR cs.class_section_id::TEXT = sm.section_id::TEXT
              )
+            LEFT JOIN school.student_fee_assignment sfa
+              ON sfa.org_id = sm.org_id
+             AND sfa.academic_year_id = v_target_year_id
+             AND sfa.student_id = sm.student_id
+             AND sfa.is_deleted = FALSE
+             AND sfa.status = 'ACTIVE'
             LEFT JOIN school.fee_structure fs
               ON fs.org_id = sm.org_id
              AND fs.academic_year_id = v_target_year_id
-             AND fs.class_id = cm.class_id
+             AND fs.class_id = COALESCE(sfa.class_id, cm.class_id)
              AND fs.is_deleted = FALSE
              AND fs.is_active = TRUE
             LEFT JOIN (
@@ -398,6 +508,9 @@ BEGIN
                 'class_name', pf.class_name,
                 'section', pf.section_name,
                 'fee_structure_id', pf.fee_structure_id,
+                'assignment_id', pf.assignment_id,
+                'discount_amount', pf.discount_amount,
+                'fee_items', COALESCE(pf.fee_items, '[]'::jsonb),
                 'total_fees', pf.total_fees,
                 'paid_amount', pf.paid_amount,
                 'balance_amount', pf.balance_amount,
@@ -457,19 +570,22 @@ BEGIN
             'class_name', COALESCE(cm.class_name, adm.admission_class, sm.class_id),
             'section', COALESCE(cs.section_name, aset.section, sm.section_id, adm.section, ''),
             'fee_structure_id', fs.fee_structure_id,
+            'assignment_id', sfa.assignment_id,
+            'discount_amount', COALESCE(sfa.discount_amount, 0)::NUMERIC(12,2),
             'due_date', fs.due_date,
-            'total_fees', COALESCE(fs.total_fee, 0)::NUMERIC(12,2),
+            'total_fees', GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0)::NUMERIC(12,2),
             'total_paid', COALESCE(pay_sum.paid_amount, 0)::NUMERIC(12,2),
             'paid_amount', COALESCE(pay_sum.paid_amount, 0)::NUMERIC(12,2),
-            'balance_fees', GREATEST(COALESCE(fs.total_fee, 0) - COALESCE(pay_sum.paid_amount, 0), 0)::NUMERIC(12,2),
-            'balance_amount', GREATEST(COALESCE(fs.total_fee, 0) - COALESCE(pay_sum.paid_amount, 0), 0)::NUMERIC(12,2),
+            'balance_fees', GREATEST(GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) - COALESCE(pay_sum.paid_amount, 0), 0)::NUMERIC(12,2),
+            'balance_amount', GREATEST(GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) - COALESCE(pay_sum.paid_amount, 0), 0)::NUMERIC(12,2),
             'payment_status', CASE
-                WHEN COALESCE(fs.total_fee, 0) <= 0 THEN 'Unassigned'
-                WHEN COALESCE(pay_sum.paid_amount, 0) >= fs.total_fee THEN 'Paid'
+                WHEN GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) <= 0 THEN 'Unassigned'
+                WHEN COALESCE(pay_sum.paid_amount, 0) >= GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) THEN 'Paid'
                 WHEN COALESCE(pay_sum.paid_amount, 0) > 0 THEN 'Partial'
                 WHEN fs.due_date IS NOT NULL AND fs.due_date < CURRENT_DATE THEN 'Overdue'
                 ELSE 'Pending'
             END,
+            'organization', v_org_obj,
             'fee_structure', CASE WHEN fs.fee_structure_id IS NOT NULL THEN jsonb_build_object(
                 'fee_structure_id', fs.fee_structure_id,
                 'total_fee', fs.total_fee,
@@ -479,6 +595,24 @@ BEGIN
                 'transport_fee', fs.transport_fee,
                 'other_fee', fs.other_fee,
                 'fee_breakdown', fs.fee_breakdown,
+                'fee_items', COALESCE((
+                    SELECT jsonb_agg(
+                        jsonb_build_object(
+                            'fee_item_id', cfi.fee_item_id,
+                            'fee_name', cfi.fee_name,
+                            'fee_category', cfi.fee_category,
+                            'amount', cfi.amount,
+                            'due_date', cfi.due_date,
+                            'notes', cfi.notes
+                        ) ORDER BY cfi.due_date ASC NULLS LAST, cfi.fee_item_id ASC
+                    )
+                    FROM school.class_fee_item cfi
+                    WHERE cfi.org_id = fs.org_id
+                      AND cfi.academic_year_id = fs.academic_year_id
+                      AND cfi.class_id = fs.class_id
+                      AND cfi.is_deleted = FALSE
+                      AND cfi.is_active = TRUE
+                ), '[]'::jsonb),
                 'due_date', fs.due_date,
                 'description', fs.description
             ) ELSE NULL END,
@@ -490,6 +624,8 @@ BEGIN
                         'academic_year_id', p.academic_year_id,
                         'class_id', p.class_id,
                         'class_name', pcm.class_name,
+                        'fee_item_id', p.fee_item_id,
+                        'particulars', COALESCE(NULLIF(TRIM(p.particulars), ''), NULLIF(TRIM(p.remarks), ''), REPLACE(p.payment_type, '_', ' ')),
                         'payment_type', p.payment_type,
                         'paid_amount', p.paid_amount,
                         'total_fee_snapshot', p.total_fee_snapshot,
@@ -552,8 +688,10 @@ BEGIN
         LEFT JOIN school.class_section cs
           ON cs.org_id = sm.org_id AND cs.class_id = cm.class_id AND cs.is_deleted = FALSE
           AND (LOWER(TRIM(cs.section_name)) = LOWER(TRIM(COALESCE(aset.section, sm.section_id))) OR cs.class_section_id::TEXT = sm.section_id::TEXT)
+        LEFT JOIN school.student_fee_assignment sfa
+          ON sfa.org_id = sm.org_id AND sfa.academic_year_id = v_target_year_id AND sfa.student_id = sm.student_id AND sfa.is_deleted = FALSE AND sfa.status = 'ACTIVE'
         LEFT JOIN school.fee_structure fs
-          ON fs.org_id = sm.org_id AND fs.academic_year_id = v_target_year_id AND fs.class_id = cm.class_id AND fs.is_deleted = FALSE AND fs.is_active = TRUE
+          ON fs.org_id = sm.org_id AND fs.academic_year_id = v_target_year_id AND fs.class_id = COALESCE(sfa.class_id, cm.class_id) AND fs.is_deleted = FALSE AND fs.is_active = TRUE
         LEFT JOIN (
             SELECT org_id, student_id, academic_year_id, SUM(paid_amount) AS paid_amount
             FROM school.student_fee_payment
@@ -640,6 +778,7 @@ BEGIN
                     sm.student_code
                 ),
                 'student_photo', adm.student_photo,
+                'father_name', adm.father_name,
                 'roll_no', COALESCE(se.roll_number, sm.roll_no),
                 'academic_year_id', v_target_year_id,
                 'year_name', COALESCE(ay.year_name, v_target_year_name, sm.academic_year),
@@ -647,16 +786,35 @@ BEGIN
                 'class_name', COALESCE(cm.class_name, adm.admission_class, sm.class_id),
                 'section', COALESCE(cs.section_name, aset.section, sm.section_id, adm.section, ''),
                 'due_date', fs.due_date,
-                'total_fees', COALESCE(fs.total_fee, 0)::NUMERIC(12,2),
+                'total_fees', GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0)::NUMERIC(12,2),
                 'paid_amount', COALESCE(pay_sum.paid_amount, 0)::NUMERIC(12,2),
-                'balance_amount', GREATEST(COALESCE(fs.total_fee, 0) - COALESCE(pay_sum.paid_amount, 0), 0)::NUMERIC(12,2),
+                'balance_amount', GREATEST(GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) - COALESCE(pay_sum.paid_amount, 0), 0)::NUMERIC(12,2),
                 'payment_status', CASE
-                    WHEN COALESCE(fs.total_fee, 0) <= 0 THEN 'Unassigned'
-                    WHEN COALESCE(pay_sum.paid_amount, 0) >= fs.total_fee THEN 'Paid'
+                    WHEN GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) <= 0 THEN 'Unassigned'
+                    WHEN COALESCE(pay_sum.paid_amount, 0) >= GREATEST(COALESCE(sfa.assigned_amount, fs.total_fee, 0) - COALESCE(sfa.discount_amount, 0), 0) THEN 'Paid'
                     WHEN COALESCE(pay_sum.paid_amount, 0) > 0 THEN 'Partial'
                     WHEN fs.due_date IS NOT NULL AND fs.due_date < CURRENT_DATE THEN 'Overdue'
                     ELSE 'Pending'
                 END,
+                'organization', v_org_obj,
+                'fee_items', COALESCE((
+                    SELECT jsonb_agg(
+                        jsonb_build_object(
+                            'fee_item_id', cfi.fee_item_id,
+                            'fee_name', cfi.fee_name,
+                            'fee_category', cfi.fee_category,
+                            'amount', cfi.amount,
+                            'due_date', cfi.due_date,
+                            'notes', cfi.notes
+                        ) ORDER BY cfi.due_date ASC NULLS LAST, cfi.fee_item_id ASC
+                    )
+                    FROM school.class_fee_item cfi
+                    WHERE cfi.org_id = fs.org_id
+                      AND cfi.academic_year_id = fs.academic_year_id
+                      AND cfi.class_id = fs.class_id
+                      AND cfi.is_deleted = FALSE
+                      AND cfi.is_active = TRUE
+                ), '[]'::jsonb),
                 'fee_structure', CASE WHEN fs.fee_structure_id IS NOT NULL THEN jsonb_build_object(
                     'fee_structure_id', fs.fee_structure_id,
                     'total_fee', fs.total_fee,
@@ -665,6 +823,7 @@ BEGIN
                     'exam_fee', fs.exam_fee,
                     'transport_fee', fs.transport_fee,
                     'other_fee', fs.other_fee,
+                    'fee_breakdown', fs.fee_breakdown,
                     'due_date', fs.due_date,
                     'description', fs.description
                 ) ELSE NULL END,
@@ -673,6 +832,8 @@ BEGIN
                         jsonb_build_object(
                             'payment_id', p.payment_id,
                             'receipt_no', p.receipt_no,
+                            'fee_item_id', p.fee_item_id,
+                            'particulars', COALESCE(NULLIF(TRIM(p.particulars), ''), NULLIF(TRIM(p.remarks), ''), REPLACE(p.payment_type, '_', ' ')),
                             'payment_type', p.payment_type,
                             'paid_amount', p.paid_amount,
                             'total_fee_snapshot', p.total_fee_snapshot,
@@ -714,8 +875,10 @@ BEGIN
         LEFT JOIN school.class_section cs
           ON cs.org_id = sm.org_id AND cs.class_id = cm.class_id AND cs.is_deleted = FALSE
           AND (LOWER(TRIM(cs.section_name)) = LOWER(TRIM(COALESCE(aset.section, sm.section_id))) OR cs.class_section_id::TEXT = sm.section_id::TEXT)
+        LEFT JOIN school.student_fee_assignment sfa
+          ON sfa.org_id = sm.org_id AND sfa.academic_year_id = v_target_year_id AND sfa.student_id = sm.student_id AND sfa.is_deleted = FALSE AND sfa.status = 'ACTIVE'
         LEFT JOIN school.fee_structure fs
-          ON fs.org_id = sm.org_id AND fs.academic_year_id = v_target_year_id AND fs.class_id = cm.class_id AND fs.is_deleted = FALSE AND fs.is_active = TRUE
+          ON fs.org_id = sm.org_id AND fs.academic_year_id = v_target_year_id AND fs.class_id = COALESCE(sfa.class_id, cm.class_id) AND fs.is_deleted = FALSE AND fs.is_active = TRUE
         LEFT JOIN (
             SELECT org_id, student_id, academic_year_id, SUM(paid_amount) AS paid_amount
             FROM school.student_fee_payment

@@ -60,11 +60,13 @@ const LegacyDashboardRedirect: React.FC = () => {
   const teacherId = sessionService.getTeacherId();
   const role = sessionService.getUserType();
 
+  const sub = location.pathname.replace(/^\/dashboard\/?/, '');
   if (role === 'TEACHER') {
-    return <Navigate to={`/teacher/${teacherId}`} replace />;
+    const teacherAllowed = ['exams', 'report-cards', 'academic/exams', 'academic/report-cards', 'notifications', 'profile'];
+    const targetSub = teacherAllowed.some((p) => sub === p || sub.startsWith(`${p}/`)) ? sub : 'dashboard';
+    return <Navigate to={`/teacher/${teacherId}/${targetSub}`} replace />;
   }
 
-  const sub = location.pathname.replace(/^\/dashboard\/?/, '');
   const targetPath = sub ? `/admin/${teacherId}/${sub}` : `/admin/${teacherId}/dashboard`;
   return <Navigate to={targetPath} replace />;
 };

@@ -13,7 +13,7 @@
  * - Academic Year filter & verified report card download action
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   StyleSheet,
   View,
@@ -23,7 +23,6 @@ import {
   RefreshControl,
   ActivityIndicator,
   Image,
-  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useUser, StudentChild } from '../../context/UserContext';
@@ -34,6 +33,7 @@ import { useBackToHome } from '../../hooks/useBackToHome';
 
 interface SubjectMarkItem {
   subject_name: string;
+  subject_type?: 'MAIN' | 'CO_SCHOLASTIC';
   max_marks: number;
   passing_marks: number;
   scored_marks: number;
@@ -45,6 +45,9 @@ interface SubjectMarkItem {
 interface ExamResultGroup {
   exam_name: string;
   exam_date: string;
+  term_id?: number;
+  term_name?: string;
+  enable_grading?: boolean;
   total_marks: number;
   scored_marks: number;
   percentage: number;
@@ -62,6 +65,7 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [exams, setExams] = useState<ExamResultGroup[]>([]);
+  const [selectedTermFilter, setSelectedTermFilter] = useState<string>('ALL');
   const [expandedExam, setExpandedExam] = useState<string | null>(null);
 
   const fetchResults = useCallback(async () => {
@@ -79,30 +83,30 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
         setExams(data.exams);
         setExpandedExam(data.exams[0].exam_name);
       } else {
-        // Fallback default exam if no marks uploaded yet
-        const defaultExam: ExamResultGroup = {
-          exam_name: 'Mid-Term Examination',
-          exam_date: '2026-10-25',
-          total_marks: 200,
-          scored_marks: 178,
-          percentage: 89,
-          grade: 'A',
-          result_status: 'Pass',
-          subjects: [
-            { subject_name: 'Maths', max_marks: 100, passing_marks: 35, scored_marks: 92, is_absent: false, grade: 'A+', result_status: 'Pass' },
-            { subject_name: 'Kannada', max_marks: 100, passing_marks: 35, scored_marks: 86, is_absent: false, grade: 'A', result_status: 'Pass' },
-          ],
-        };
-        setExams([defaultExam]);
-        setExpandedExam(defaultExam.exam_name);
+        setExams([]);
+        setExpandedExam(null);
       }
     } catch (err) {
       console.warn('[ParentResultScreen] Error loading marks:', err);
+      setExams([]);
     } finally {
       setIsLoading(false);
       setRefreshing(false);
     }
   }, [activeStudent, activeYear?.academic_year_id]);
+
+  const termOptions = useMemo(() => {
+    const names = new Set<string>();
+    exams.forEach((ex) => {
+      if (ex.term_name) names.add(ex.term_name);
+    });
+    return Array.from(names);
+  }, [exams]);
+
+  const filteredExams = useMemo(() => {
+    if (selectedTermFilter === 'ALL') return exams;
+    return exams.filter((ex) => ex.term_name === selectedTermFilter);
+  }, [exams, selectedTermFilter]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -114,11 +118,8 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
     fetchResults();
   }, [fetchResults]);
 
-  const handleDownload = (examName: string) => {
-    Alert.alert(
-      'Download Verified Report Card',
-      `Official Digital Scorecard PDF for ${examName} (${activeStudent?.student_name}) will be saved to device.`
-    );
+  const handleOpenReportCards = () => {
+    navigation.navigate('ParentReportCards');
   };
 
   return (
@@ -170,23 +171,52 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
       >
+        {termOptions.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ marginBottom: 12 }}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            <TouchableOpacity
+              style={[styles.termChip, selectedTermFilter === 'ALL' && styles.termChipActive]}
+              onPress={() => setSelectedTermFilter('ALL')}
+            >
+              <Text style={[styles.termChipText, selectedTermFilter === 'ALL' && styles.termChipTextActive]}>
+                All Terms
+              </Text>
+            </TouchableOpacity>
+            {termOptions.map((tName) => (
+              <TouchableOpacity
+                key={tName}
+                style={[styles.termChip, selectedTermFilter === tName && styles.termChipActive]}
+                onPress={() => setSelectedTermFilter(tName)}
+              >
+                <Text style={[styles.termChipText, selectedTermFilter === tName && styles.termChipTextActive]}>
+                  {tName}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
+
         {isLoading ? (
           <View style={styles.centerContainer}>
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={styles.loadingText}>Fetching published examination results...</Text>
           </View>
-        ) : exams.length === 0 ? (
+        ) : filteredExams.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyIconBg}>
               <Ionicons name="school-outline" size={38} color={colors.textMuted} />
             </View>
             <Text style={styles.emptyTitle}>No Examination Results Published</Text>
             <Text style={styles.emptySubtitle}>
-              Marks for active academic year have not been published by teachers yet.
+              Only published examination results are displayed here. Check back once teachers publish the marks.
             </Text>
           </View>
         ) : (
-          exams.map((exam, idx) => {
+          filteredExams.map((exam, idx) => {
             const isExpanded = expandedExam === exam.exam_name;
             return (
               <View key={idx} style={styles.examCard}>
@@ -202,7 +232,10 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
                     </View>
                     <View>
                       <Text style={styles.examName}>{exam.exam_name}</Text>
-                      <Text style={styles.examDate}>Conducted on: {exam.exam_date}</Text>
+                      <Text style={styles.examDate}>
+                        {exam.term_name ? `${exam.term_name} • ` : ''}
+                        {exam.exam_date ? `Conducted on: ${exam.exam_date}` : ''}
+                      </Text>
                     </View>
                   </View>
 
@@ -252,9 +285,9 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
 
                     <View style={styles.subjectTableHeader}>
                       <Text style={[styles.tableColHeader, { flex: 2.2 }]}>Subject</Text>
-                      <Text style={[styles.tableColHeader, { flex: 1, textAlign: 'center' }]}>Max</Text>
-                      <Text style={[styles.tableColHeader, { flex: 1, textAlign: 'center' }]}>Pass</Text>
-                      <Text style={[styles.tableColHeader, { flex: 1.2, textAlign: 'center' }]}>Obtained</Text>
+                      <Text style={[styles.tableColHeader, { flex: 0.9, textAlign: 'center' }]}>Max</Text>
+                      <Text style={[styles.tableColHeader, { flex: 1.1, textAlign: 'center' }]}>Scored</Text>
+                      <Text style={[styles.tableColHeader, { flex: 0.9, textAlign: 'center' }]}>Grade</Text>
                       <Text style={[styles.tableColHeader, { flex: 1.2, textAlign: 'right' }]}>Status</Text>
                     </View>
 
@@ -264,18 +297,30 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
                       const statusColor = isAbsent ? colors.warning : isPass ? colors.success : colors.error;
                       return (
                         <View key={sIdx} style={styles.subjectRow}>
-                          <Text style={[styles.subjectName, { flex: 2.2 }]}>{sub.subject_name}</Text>
-                          <Text style={[styles.subjectValue, { flex: 1, textAlign: 'center' }]}>{sub.max_marks}</Text>
-                          <Text style={[styles.subjectValue, { flex: 1, textAlign: 'center', color: colors.textSecondary }]}>
-                            {sub.passing_marks}
+                          <View style={{ flex: 2.2 }}>
+                            <Text style={styles.subjectName}>{sub.subject_name}</Text>
+                            {sub.subject_type === 'CO_SCHOLASTIC' && (
+                              <Text style={{ fontSize: 10, color: '#6366F1', fontWeight: '600' }}>
+                                Co-Scholastic
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={[styles.subjectValue, { flex: 0.9, textAlign: 'center' }]}>{sub.max_marks}</Text>
+                          <Text
+                            style={[
+                              styles.subjectValue,
+                              { flex: 1.1, textAlign: 'center', fontWeight: '700', color: colors.primary },
+                            ]}
+                          >
+                            {isAbsent ? 'AB' : sub.scored_marks}
                           </Text>
                           <Text
                             style={[
                               styles.subjectValue,
-                              { flex: 1.2, textAlign: 'center', fontWeight: '700', color: colors.primary },
+                              { flex: 0.9, textAlign: 'center', fontWeight: '700', color: colors.text },
                             ]}
                           >
-                            {isAbsent ? 'AB' : sub.scored_marks}
+                            {sub.grade || '—'}
                           </Text>
                           <View style={{ flex: 1.2, alignItems: 'flex-end' }}>
                             <View style={[styles.statusBadge, { backgroundColor: isAbsent ? colors.warningLight : isPass ? colors.successLight : colors.errorLight }]}>
@@ -288,14 +333,14 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
                       );
                     })}
 
-                    {/* Download Button */}
+                    {/* View Report Cards Button */}
                     <TouchableOpacity
                       style={styles.downloadBtn}
-                      onPress={() => handleDownload(exam.exam_name)}
+                      onPress={handleOpenReportCards}
                       activeOpacity={0.8}
                     >
-                      <Ionicons name="download-outline" size={16} color={colors.primary} />
-                      <Text style={styles.downloadBtnText}>Download PDF Scorecard</Text>
+                      <Ionicons name="document-text-outline" size={16} color={colors.primary} />
+                      <Text style={styles.downloadBtnText}>View & Download Term Report Cards</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -576,5 +621,25 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.primary,
     marginLeft: 6,
+  },
+  termChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  termChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  termChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textDark,
+  },
+  termChipTextActive: {
+    color: '#FFFFFF',
   },
 });

@@ -46,7 +46,14 @@ import {
   PendingActions as PendingIcon,
   School as SchoolIcon,
   Refresh as RefreshIcon,
+  AssignmentInd as AssignIcon,
 } from '@mui/icons-material';
+import {
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+} from '@mui/material';
 import dayjs from 'dayjs';
 import toast from 'react-hot-toast';
 import PageHeader from '../../components/common/PageHeader';
@@ -57,10 +64,13 @@ import { ROUTES } from '../../constants';
 import { academicApi } from '../../api/academicApi';
 import { classApi } from '../../api/classApi';
 import { feesApi } from '../../api/feesApi';
+import { organizationApi } from '../../api/organization';
+import { sessionService } from '../../utils/sessionService';
 import { AcademicYear } from '../../types/academic';
 import { ClassMaster, ClassSection } from '../../types/class';
 import {
   FeeDashboardSummary,
+  FeeOrganizationBranding,
   FeeReminderSchedule,
   FeeStructure,
   StudentFeeRecord,
@@ -68,6 +78,8 @@ import {
 import FeeStructureDialog from './FeeStructureDialog';
 import FeeCollectionDialog from './FeeCollectionDialog';
 import StudentFeeHistoryDialog from './StudentFeeHistoryDialog';
+import FeeReceiptDialog from '../../components/fees/FeeReceiptDialog';
+import { FeeReceiptPayload } from '../../utils/feeReceiptTemplate';
 
 const formatCurrency = (val?: number | null) =>
   `₹${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
@@ -132,6 +144,14 @@ const FeesPage: React.FC = () => {
   const [collectingStudent, setCollectingStudent] = useState<StudentFeeRecord | null>(null);
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [historyStudentId, setHistoryStudentId] = useState<number | null>(null);
+  const [receiptPreview, setReceiptPreview] = useState<FeeReceiptPayload | null>(null);
+  const [assigningClassId, setAssigningClassId] = useState<number | null>(null);
+  const [assignStudentTarget, setAssignStudentTarget] = useState<StudentFeeRecord | null>(null);
+  const [assignForm, setAssignForm] = useState({ assigned_amount: '', discount_amount: '0', notes: '' });
+  const [savingAssign, setSavingAssign] = useState(false);
+  const [orgBranding, setOrgBranding] = useState<FeeOrganizationBranding | null>(
+    () => (sessionService.getOrganization() as FeeOrganizationBranding) || null
+  );
 
   // ── Load Academic Years & Classes ────────────────────────────────────────
   useEffect(() => {
@@ -154,6 +174,15 @@ const FeesPage: React.FC = () => {
       } catch (err: any) {
         toast.error(err?.message || 'Failed to load academic years and classes.');
       }
+
+      organizationApi
+        .getDetails()
+        .then((res) => {
+          if (res?.success && res.data) {
+            setOrgBranding(res.data as FeeOrganizationBranding);
+          }
+        })
+        .catch(() => {});
     };
     initMeta();
   }, []);
@@ -310,6 +339,64 @@ const FeesPage: React.FC = () => {
       }
     } catch (err: any) {
       toast.error(err?.message || 'Error deleting fee structure.');
+    }
+  };
+
+  const handleAssignClassFees = async (item: FeeStructure) => {
+    setAssigningClassId(item.class_id);
+    try {
+      const res = await feesApi.assignClassFees({
+        academic_year_id: item.academic_year_id || selectedYearId,
+        class_id: item.class_id,
+      });
+      if (res.success) {
+        toast.success(res.message || `Assigned ${item.class_name} fees to students.`);
+        loadStudentFees();
+      } else {
+        toast.error(res.message || 'Failed to assign fees.');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to assign fees.');
+    } finally {
+      setAssigningClassId(null);
+    }
+  };
+
+  const handleOpenAssignStudent = (row: StudentFeeRecord) => {
+    setAssignStudentTarget(row);
+    setAssignForm({
+      assigned_amount: String(row.total_fees > 0 ? row.total_fees + Number(row.discount_amount || 0) : ''),
+      discount_amount: String(row.discount_amount || 0),
+      notes: '',
+    });
+  };
+
+  const handleSaveStudentAssignment = async () => {
+    if (!assignStudentTarget || !assignStudentTarget.class_id) {
+      toast.error('Student class mapping is required.');
+      return;
+    }
+    setSavingAssign(true);
+    try {
+      const res = await feesApi.assignStudentFee({
+        academic_year_id: assignStudentTarget.academic_year_id || selectedYearId,
+        class_id: assignStudentTarget.class_id,
+        student_id: assignStudentTarget.student_id,
+        assigned_amount: assignForm.assigned_amount ? Number(assignForm.assigned_amount) : undefined,
+        discount_amount: assignForm.discount_amount ? Number(assignForm.discount_amount) : 0,
+        notes: assignForm.notes.trim() || undefined,
+      });
+      if (res.success) {
+        toast.success(res.message || 'Student fee assigned.');
+        setAssignStudentTarget(null);
+        loadStudentFees();
+      } else {
+        toast.error(res.message || 'Failed to assign student fee.');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to assign student fee.');
+    } finally {
+      setSavingAssign(false);
     }
   };
 
@@ -513,7 +600,23 @@ const FeesPage: React.FC = () => {
               </IconButton>
             </span>
           </Tooltip>
-          <Tooltip title="Payment & Audit History">
+          <Tooltip title="Assign / Adjust Student Fee">
+            <span>
+              <IconButton
+                size="small"
+                color="secondary"
+                disabled={!row.class_id}
+                onClick={() => handleOpenAssignStudent(row)}
+                sx={{
+                  bgcolor: (theme) => alpha(theme.palette.secondary.main, 0.08),
+                  '&:hover': { bgcolor: (theme) => alpha(theme.palette.secondary.main, 0.16) },
+                }}
+              >
+                <AssignIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Tooltip title="Payment, Receipts & Audit History">
             <IconButton
               size="small"
               color="info"
@@ -555,6 +658,31 @@ const FeesPage: React.FC = () => {
       label: 'Academic Year',
       minWidth: 120,
       render: (row: FeeStructure) => <Chip label={row.year_name || '—'} size="small" />,
+    },
+    {
+      id: 'fee_items',
+      label: 'Configured Fee Items',
+      minWidth: 190,
+      render: (row: FeeStructure) => {
+        const items = Array.isArray(row.fee_items) ? row.fee_items : [];
+        if (items.length === 0) {
+          return <Typography variant="caption" color="text.secondary">Category Totals</Typography>;
+        }
+        return (
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+            {items.slice(0, 2).map((it, idx) => (
+              <Chip
+                key={it.fee_item_id || idx}
+                size="small"
+                variant="outlined"
+                label={`${it.fee_name}: ₹${Number(it.amount).toLocaleString('en-IN')}`}
+                sx={{ fontSize: '0.7rem' }}
+              />
+            ))}
+            {items.length > 2 && <Chip size="small" label={`+${items.length - 2} more`} />}
+          </Box>
+        );
+      },
     },
     {
       id: 'tuition_fee',
@@ -610,6 +738,18 @@ const FeesPage: React.FC = () => {
       sortable: false,
       render: (row: FeeStructure) => (
         <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.5 }}>
+          <Tooltip title="Assign Class Fees to Students">
+            <span>
+              <IconButton
+                size="small"
+                color="success"
+                disabled={assigningClassId === row.class_id}
+                onClick={() => handleAssignClassFees(row)}
+              >
+                <AssignIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
           <Tooltip title="Edit Fee Structure">
             <IconButton
               size="small"
@@ -1209,6 +1349,12 @@ const FeesPage: React.FC = () => {
         onSuccess={() => {
           loadStudentFees();
         }}
+        onReceiptGenerated={(r) =>
+          setReceiptPreview({
+            ...r,
+            organization: r.organization || orgBranding || undefined,
+          })
+        }
         students={studentFees}
         academicYearId={selectedYearId}
         initialStudent={collectingStudent}
@@ -1223,6 +1369,63 @@ const FeesPage: React.FC = () => {
         studentId={historyStudentId}
         academicYearId={selectedYearId}
       />
+
+      <FeeReceiptDialog
+        open={Boolean(receiptPreview)}
+        receipt={receiptPreview}
+        onClose={() => setReceiptPreview(null)}
+      />
+
+      {/* Assign / Customize Student Fee Dialog */}
+      <Dialog
+        open={Boolean(assignStudentTarget)}
+        onClose={() => !savingAssign && setAssignStudentTarget(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 800 }}>
+          Assign Fee — {assignStudentTarget?.student_name || ''}
+        </DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ pt: 0.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              Class: <strong>{assignStudentTarget?.class_name}</strong>
+            </Typography>
+            <TextField
+              fullWidth
+              size="small"
+              type="number"
+              label="Assigned Fee Amount (₹)"
+              value={assignForm.assigned_amount}
+              onChange={(e) => setAssignForm({ ...assignForm, assigned_amount: e.target.value })}
+              helperText="Leave blank to inherit Class Fee Structure total"
+            />
+            <TextField
+              fullWidth
+              size="small"
+              type="number"
+              label="Discount / Concession (₹)"
+              value={assignForm.discount_amount}
+              onChange={(e) => setAssignForm({ ...assignForm, discount_amount: e.target.value })}
+            />
+            <TextField
+              fullWidth
+              size="small"
+              multiline
+              rows={2}
+              label="Notes (Optional)"
+              value={assignForm.notes}
+              onChange={(e) => setAssignForm({ ...assignForm, notes: e.target.value })}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={() => setAssignStudentTarget(null)} disabled={savingAssign}>Cancel</Button>
+          <Button variant="contained" onClick={handleSaveStudentAssignment} disabled={savingAssign}>
+            {savingAssign ? 'Assigning...' : 'Save Assignment'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

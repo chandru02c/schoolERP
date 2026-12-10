@@ -207,6 +207,14 @@ export const TeacherHomeScreen = ({ navigation }: any) => {
         count: undefined,
         color: '#2563EB',
       },
+      {
+        id: 'class-fees',
+        title: 'Class Fees',
+        icon: 'wallet-outline' as const,
+        route: 'TeacherFees',
+        count: undefined,
+        color: '#059669',
+      },
     ],
     [attendanceMetric.isTaken, studentTotal, recentNotifs, upcomingEvents.length]
   );

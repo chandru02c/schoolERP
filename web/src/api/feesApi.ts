@@ -11,6 +11,7 @@ import { sessionService } from '../utils/sessionService';
 import { store } from '../redux/store';
 import {
   FeeStructure,
+  ClassFeeItem,
   StudentFeeRecord,
   FeeDashboardSummary,
   StudentFeeHistory,
@@ -67,6 +68,14 @@ export const feesApi = {
     exam_fee?: number;
     transport_fee?: number;
     other_fee?: number;
+    fee_items?: Array<{
+      fee_item_id?: number;
+      fee_name: string;
+      fee_category: string;
+      amount: number;
+      due_date?: string;
+      notes?: string;
+    }>;
     due_date?: string;
     description?: string;
     status?: string;
@@ -75,6 +84,81 @@ export const feesApi = {
     const res = await axiosInstance.post(
       '/fees',
       { action: 'SAVE_FEE_STRUCTURE', org_id, ...payload },
+      { headers: { org_id: String(org_id) } }
+    );
+    return res.data;
+  },
+
+  async getClassFeeItems(academicYearId?: number, classId?: number): Promise<{ success: boolean; data: ClassFeeItem[]; academic_year_id?: number; year_name?: string }> {
+    const org_id = getOrgId();
+    const res = await axiosInstance.get('/fees', {
+      params: {
+        action: 'GET_CLASS_FEE_ITEMS',
+        org_id,
+        ...(academicYearId ? { academic_year_id: academicYearId } : {}),
+        ...(classId ? { class_id: classId } : {}),
+      },
+      headers: { org_id: String(org_id) },
+    });
+    return res.data;
+  },
+
+  async saveClassFeeItem(payload: {
+    fee_item_id?: number;
+    academic_year_id: number;
+    class_id: number;
+    fee_name: string;
+    fee_category: string;
+    amount: number;
+    due_date?: string;
+    notes?: string;
+    status?: string;
+  }): Promise<{ success: boolean; message: string; data?: any }> {
+    const org_id = getOrgId();
+    const res = await axiosInstance.post(
+      '/fees',
+      { action: 'SAVE_CLASS_FEE_ITEM', org_id, ...payload },
+      { headers: { org_id: String(org_id) } }
+    );
+    return res.data;
+  },
+
+  async deleteClassFeeItem(fee_item_id: number): Promise<{ success: boolean; message: string }> {
+    const org_id = getOrgId();
+    const res = await axiosInstance.post(
+      '/fees',
+      { action: 'DELETE_CLASS_FEE_ITEM', org_id, fee_item_id },
+      { headers: { org_id: String(org_id) } }
+    );
+    return res.data;
+  },
+
+  async assignClassFees(payload: {
+    academic_year_id: number;
+    class_id: number;
+    notes?: string;
+  }): Promise<{ success: boolean; message: string; data?: any }> {
+    const org_id = getOrgId();
+    const res = await axiosInstance.post(
+      '/fees',
+      { action: 'ASSIGN_CLASS_FEES', org_id, ...payload },
+      { headers: { org_id: String(org_id) } }
+    );
+    return res.data;
+  },
+
+  async assignStudentFee(payload: {
+    academic_year_id: number;
+    class_id: number;
+    student_id: number;
+    assigned_amount?: number;
+    discount_amount?: number;
+    notes?: string;
+  }): Promise<{ success: boolean; message: string; data?: any }> {
+    const org_id = getOrgId();
+    const res = await axiosInstance.post(
+      '/fees',
+      { action: 'ASSIGN_STUDENT_FEE', org_id, ...payload },
       { headers: { org_id: String(org_id) } }
     );
     return res.data;
@@ -170,6 +254,8 @@ export const feesApi = {
     payment_date?: string;
     payment_mode?: string;
     transaction_ref?: string;
+    fee_item_id?: number;
+    particulars?: string;
     receipt_s3_key?: string;
     receipt_url?: string;
     receipt_file_name?: string;

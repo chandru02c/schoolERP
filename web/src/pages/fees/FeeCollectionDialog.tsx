@@ -29,12 +29,15 @@ import {
 import dayjs from 'dayjs';
 import toast from 'react-hot-toast';
 import { feesApi } from '../../api/feesApi';
-import { FeePaymentType, StudentFeeRecord } from '../../types/fees';
+import { ClassFeeItem, FeePaymentType, StudentFeeRecord } from '../../types/fees';
+import { FeeReceiptPayload } from '../../utils/feeReceiptTemplate';
+import { sessionService } from '../../utils/sessionService';
 
 interface FeeCollectionDialogProps {
   open: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  onReceiptGenerated?: (receipt: FeeReceiptPayload) => void;
   students: StudentFeeRecord[];
   academicYearId: number;
   initialStudent?: StudentFeeRecord | null;
@@ -53,11 +56,15 @@ export const FeeCollectionDialog: React.FC<FeeCollectionDialogProps> = ({
   open,
   onClose,
   onSuccess,
+  onReceiptGenerated,
   students,
   academicYearId,
   initialStudent,
 }) => {
   const [selectedStudentId, setSelectedStudentId] = useState<number>(0);
+  const [classFeeItems, setClassFeeItems] = useState<ClassFeeItem[]>([]);
+  const [selectedFeeItemId, setSelectedFeeItemId] = useState<number | ''>('');
+  const [particulars, setParticulars] = useState<string>('');
   const [paymentType, setPaymentType] = useState<FeePaymentType>('FULL_PAYMENT');
   const [paidAmount, setPaidAmount] = useState<string>('');
   const [paymentDate, setPaymentDate] = useState<string>(dayjs().format('YYYY-MM-DD'));
@@ -71,6 +78,28 @@ export const FeeCollectionDialog: React.FC<FeeCollectionDialogProps> = ({
     () => students.find((s) => Number(s.student_id) === Number(selectedStudentId)) || null,
     [students, selectedStudentId]
   );
+
+  useEffect(() => {
+    if (!open || !selectedStudent?.class_id) {
+      setClassFeeItems([]);
+      return;
+    }
+    const presetItems = Array.isArray(selectedStudent.fee_items) ? selectedStudent.fee_items : [];
+    if (presetItems.length > 0) {
+      setClassFeeItems(presetItems);
+      return;
+    }
+    feesApi
+      .getClassFeeItems(selectedStudent.academic_year_id || academicYearId, selectedStudent.class_id)
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          setClassFeeItems(res.data);
+        } else {
+          setClassFeeItems([]);
+        }
+      })
+      .catch(() => setClassFeeItems([]));
+  }, [open, selectedStudent, academicYearId]);
 
   const computeSuggestedAmount = (student: StudentFeeRecord | null, type: FeePaymentType): string => {
     if (!student) return '';
@@ -97,6 +126,8 @@ export const FeeCollectionDialog: React.FC<FeeCollectionDialogProps> = ({
       const target = initialStudent || students[0] || null;
       const sid = target?.student_id || 0;
       setSelectedStudentId(sid);
+      setSelectedFeeItemId('');
+      setParticulars('');
       setPaymentType('FULL_PAYMENT');
       setPaidAmount(computeSuggestedAmount(target, 'FULL_PAYMENT'));
       setPaymentDate(dayjs().format('YYYY-MM-DD'));
@@ -109,9 +140,27 @@ export const FeeCollectionDialog: React.FC<FeeCollectionDialogProps> = ({
 
   const handleStudentChange = (studentId: number) => {
     setSelectedStudentId(studentId);
+    setSelectedFeeItemId('');
+    setParticulars('');
     const st = students.find((s) => Number(s.student_id) === Number(studentId)) || null;
     if (paymentType !== 'CUSTOM_AMOUNT') {
       setPaidAmount(computeSuggestedAmount(st, paymentType));
+    }
+  };
+
+  const handleFeeItemChange = (feeItemIdVal: number | '') => {
+    setSelectedFeeItemId(feeItemIdVal);
+    if (feeItemIdVal === '') return;
+    const item = classFeeItems.find((i) => Number(i.fee_item_id) === Number(feeItemIdVal));
+    if (item) {
+      setParticulars(item.fee_name);
+      const balance = Number(selectedStudent?.balance_amount || 0);
+      const itemAmt = Number(item.amount || 0);
+      if (itemAmt > 0) {
+        const capped = balance > 0 ? Math.min(itemAmt, balance) : itemAmt;
+        setPaidAmount(String(capped));
+        setPaymentType(capped === balance && balance > 0 ? 'FULL_PAYMENT' : 'CUSTOM_AMOUNT');
+      }
     }
   };
 
@@ -163,6 +212,11 @@ export const FeeCollectionDialog: React.FC<FeeCollectionDialogProps> = ({
         }
       }
 
+      const resolvedParticulars =
+        particulars.trim() ||
+        remarks.trim() ||
+        paymentType.replace(/_/g, ' ');
+
       const res = await feesApi.collectFee({
         student_id: selectedStudentId,
         academic_year_id: selectedStudent?.academic_year_id || academicYearId,
@@ -171,12 +225,32 @@ export const FeeCollectionDialog: React.FC<FeeCollectionDialogProps> = ({
         payment_date: paymentDate,
         payment_mode: paymentMode,
         transaction_ref: transactionRef || undefined,
+        ...(selectedFeeItemId ? { fee_item_id: Number(selectedFeeItemId) } : {}),
+        particulars: resolvedParticulars,
         remarks: remarks || undefined,
         ...receiptPayload,
       });
 
       if (res?.success) {
         toast.success(res.message || 'Fee payment recorded successfully.');
+        if (onReceiptGenerated && res.data) {
+          const cachedOrg = sessionService.getOrganization();
+          onReceiptGenerated({
+            receipt_no: res.data.receipt_no || String(res.data.payment_id || Date.now()),
+            student_name: res.data.student_name || selectedStudent?.student_name || '',
+            father_name: res.data.father_name || selectedStudent?.father_name,
+            admission_number: res.data.admission_number || selectedStudent?.admission_number,
+            class_name: res.data.class_name || selectedStudent?.class_name || '',
+            section: res.data.section || selectedStudent?.section,
+            year_name: res.data.year_name || selectedStudent?.year_name,
+            payment_date: res.data.payment_date || paymentDate,
+            payment_mode: res.data.payment_mode || paymentMode,
+            particulars: res.data.particulars || resolvedParticulars,
+            paid_amount: Number(res.data.paid_amount ?? amt),
+            balance_amount: Number(res.data.balance_amount ?? Math.max((selectedStudent?.balance_amount || 0) - amt, 0)),
+            organization: cachedOrg || undefined,
+          });
+        }
         onSuccess();
         onClose();
       } else {
@@ -244,6 +318,37 @@ export const FeeCollectionDialog: React.FC<FeeCollectionDialogProps> = ({
           )}
 
           <Grid container spacing={2}>
+            {classFeeItems.length > 0 && (
+              <Grid item xs={12} sm={6}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Select Configured Fee Item"
+                  value={selectedFeeItemId}
+                  onChange={(e) => handleFeeItemChange(e.target.value === '' ? '' : Number(e.target.value))}
+                >
+                  <MenuItem value="">-- Custom / Overall Payment --</MenuItem>
+                  {classFeeItems.map((item, idx) => (
+                    <MenuItem key={item.fee_item_id || idx} value={item.fee_item_id || ''}>
+                      {item.fee_name} (₹{Number(item.amount || 0).toLocaleString('en-IN')})
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+            )}
+
+            <Grid item xs={12} sm={classFeeItems.length > 0 ? 6 : 12}>
+              <TextField
+                fullWidth
+                size="small"
+                label="Receipt Particulars"
+                placeholder="e.g. 1st Installment, Tuition Fee"
+                value={particulars}
+                onChange={(e) => setParticulars(e.target.value)}
+              />
+            </Grid>
+
             <Grid item xs={12} sm={6}>
               <TextField
                 select

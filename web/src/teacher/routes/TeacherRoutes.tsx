@@ -26,6 +26,7 @@ const TeacherTimetablePage = lazy(() => import('../pages/TeacherTimetablePage'))
 const TeacherCalendarPage = lazy(() => import('../pages/TeacherCalendarPage'));
 const TeacherAssignmentsPage = lazy(() => import('../pages/TeacherAssignmentsPage'));
 const TeacherExamsPage = lazy(() => import('../pages/TeacherExamsPage'));
+const ReportCardsPage = lazy(() => import('../../pages/academic/ReportCardsPage'));
 const TeacherStudyMaterialsPage = lazy(() => import('../pages/TeacherStudyMaterialsPage'));
 const TeacherAnnouncementsPage = lazy(() => import('../pages/TeacherAnnouncementsPage'));
 const TeacherEventsPage = lazy(() => import('../pages/TeacherEventsPage'));
@@ -61,6 +62,9 @@ export const TeacherRoutes: React.FC = () => {
           <Route path="calendar" element={<PageSuspense><TeacherCalendarPage /></PageSuspense>} />
           <Route path="assignments" element={<Navigate to="../dashboard" replace />} />
           <Route path="exams" element={<PageSuspense><TeacherExamsPage /></PageSuspense>} />
+          <Route path="academic/exams" element={<PageSuspense><TeacherExamsPage /></PageSuspense>} />
+          <Route path="report-cards" element={<PageSuspense><ReportCardsPage teacherMode /></PageSuspense>} />
+          <Route path="academic/report-cards" element={<PageSuspense><ReportCardsPage teacherMode /></PageSuspense>} />
           <Route path="materials" element={<Navigate to="../dashboard" replace />} />
           <Route path="announcements" element={<PageSuspense><TeacherAnnouncementsPage /></PageSuspense>} />
           <Route path="events" element={<PageSuspense><TeacherEventsPage /></PageSuspense>} />

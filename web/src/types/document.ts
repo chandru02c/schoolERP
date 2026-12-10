@@ -3,7 +3,7 @@
  * Description: TypeScript interfaces and type definitions for Document Upload functionality.
  */
 
-export type DocumentModule = 'ADMISSION' | 'TEACHER' | 'STUDENT' | 'PARENT';
+export type DocumentModule = 'ADMISSION' | 'TEACHER' | 'STUDENT' | 'PARENT' | 'ORGANIZATION';
 
 export type AdmissionDocumentType =
   | 'Student Photo'
@@ -45,6 +45,7 @@ export interface DocumentPresignedUrlRequest {
   entity_id: number | string;
   file_name: string;
   content_type: string;
+  file_size?: number;
 }
 
 export interface DocumentPresignedUrlResponse {

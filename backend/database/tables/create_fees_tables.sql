@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS school.student_fee_payment (
     receipt_s3_key          TEXT,
     receipt_url             TEXT,
     receipt_file_name       VARCHAR(255),
+    fee_item_id             BIGINT,
+    particulars             VARCHAR(255),
     remarks                 TEXT,
     payment_status          VARCHAR(30) NOT NULL DEFAULT 'COMPLETED' CHECK (payment_status IN ('COMPLETED', 'PENDING', 'CANCELLED', 'REFUNDED')),
     created_by              BIGINT DEFAULT 0,
@@ -145,3 +147,42 @@ COMMENT ON TABLE school.fee_structure IS 'Class-wise and Academic Year-wise fee 
 COMMENT ON TABLE school.student_fee_payment IS 'Student fee payments with payment type, receipt slip, and snapshot balances.';
 COMMENT ON TABLE school.fee_payment_audit IS 'Immutable audit trail for every fee payment transaction.';
 COMMENT ON TABLE school.fee_reminder_schedule IS 'Configured fee due-date and reminder notification schedules and dispatch history.';
+
+CREATE TABLE IF NOT EXISTS school.class_fee_item (
+    fee_item_id         BIGSERIAL PRIMARY KEY,
+    org_id              BIGINT NOT NULL,
+    fee_structure_id    BIGINT REFERENCES school.fee_structure(fee_structure_id) ON DELETE CASCADE,
+    academic_year_id    BIGINT NOT NULL REFERENCES school.academic_year(academic_year_id) ON DELETE RESTRICT,
+    class_id            BIGINT NOT NULL REFERENCES school.class_master(class_id) ON DELETE RESTRICT,
+    fee_name            VARCHAR(150) NOT NULL,
+    fee_category        VARCHAR(80) NOT NULL DEFAULT 'TUITION',
+    amount              NUMERIC(12,2) NOT NULL CHECK (amount >= 0),
+    due_date            DATE,
+    notes               TEXT,
+    status              VARCHAR(30) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),
+    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by          BIGINT DEFAULT 0,
+    created_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by          BIGINT DEFAULT 0,
+    updated_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    is_deleted          BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS school.student_fee_assignment (
+    assignment_id       BIGSERIAL PRIMARY KEY,
+    org_id              BIGINT NOT NULL,
+    student_id          BIGINT NOT NULL REFERENCES school.student_master(student_id) ON DELETE CASCADE,
+    academic_year_id    BIGINT NOT NULL REFERENCES school.academic_year(academic_year_id) ON DELETE RESTRICT,
+    class_id            BIGINT NOT NULL REFERENCES school.class_master(class_id) ON DELETE RESTRICT,
+    fee_structure_id    BIGINT REFERENCES school.fee_structure(fee_structure_id) ON DELETE SET NULL,
+    assigned_amount     NUMERIC(12,2),
+    discount_amount     NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
+    notes               TEXT,
+    status              VARCHAR(30) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),
+    created_by          BIGINT DEFAULT 0,
+    created_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by          BIGINT DEFAULT 0,
+    updated_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    is_deleted          BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT uq_student_fee_assignment_org_year_stu UNIQUE (org_id, academic_year_id, student_id)
+);

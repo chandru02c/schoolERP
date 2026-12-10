@@ -51,6 +51,7 @@ import {
   CLASS_STATUS_LIST,
   CLASS_STATUS_COLORS,
 } from '../../constants';
+import ClassFeeStructurePanel from '../../components/class/ClassFeeStructurePanel';
 
 const ViewClassPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -339,8 +340,14 @@ const ViewClassPage: React.FC = () => {
               )}
             </CardContent>
           </Card>
+        {/* Sections Card */}
         </Grid>
       </Grid>
+
+      <ClassFeeStructurePanel
+        classId={selectedClass.class_id}
+        className={selectedClass.class_name}
+      />
 
       {/* Change Class Status Dialog */}
       <Dialog

@@ -1,6 +1,6 @@
 /**
  * File: src/services/feesService.ts
- * Description: API client for Parent Fees Management on Mobile App.
+ * Description: API client for Parent & Teacher Fees Management on Mobile App.
  *              Strictly enforces org_id via Axios interceptor and explicit params.
  */
 
@@ -8,9 +8,33 @@ import { api } from './api';
 import { storage } from '../storage';
 import { APP_CONFIG } from '../constants';
 
+export interface ClassFeeItem {
+  fee_item_id?: number;
+  fee_name: string;
+  fee_category: string;
+  amount: number;
+  due_date?: string | null;
+  notes?: string | null;
+}
+
+export interface FeeOrgBranding {
+  org_id?: number;
+  organization_name?: string;
+  organization_logo_url?: string | null;
+  logo_url?: string | null;
+  address_line_1?: string | null;
+  address_line_2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  phone_number?: string | null;
+}
+
 export interface ParentFeePaymentItem {
   payment_id: number;
   receipt_no: string;
+  fee_item_id?: number | null;
+  particulars?: string | null;
   payment_type: string;
   paid_amount: number;
   total_fee_snapshot?: number;
@@ -32,6 +56,7 @@ export interface ParentStudentFeeData {
   admission_number?: string;
   registration_no?: string;
   student_name: string;
+  father_name?: string;
   academic_year_id?: number;
   year_name?: string;
   class_id?: number | null;
@@ -42,6 +67,8 @@ export interface ParentStudentFeeData {
   balance_amount: number;
   payment_status: 'Paid' | 'Partial' | 'Pending' | 'Overdue' | 'Unassigned' | string;
   due_date?: string | null;
+  organization?: FeeOrgBranding | null;
+  fee_items?: ClassFeeItem[];
   fee_breakdown?: {
     tuition_fee?: number;
     admission_fee?: number;
@@ -59,6 +86,27 @@ export interface ParentStudentFeeData {
     paid_amount: number;
   }>;
 }
+
+const extractFeeItems = (item: any): ClassFeeItem[] => {
+  const candidates = Array.isArray(item.fee_items)
+    ? item.fee_items
+    : Array.isArray(item.fee_structure?.fee_items)
+    ? item.fee_structure.fee_items
+    : Array.isArray(item.fee_structure?.fee_breakdown)
+    ? item.fee_structure.fee_breakdown
+    : [];
+
+  return candidates
+    .filter((it: any) => it && (it.fee_name || it.name))
+    .map((it: any) => ({
+      fee_item_id: it.fee_item_id ? Number(it.fee_item_id) : undefined,
+      fee_name: it.fee_name || it.name || 'Fee Item',
+      fee_category: it.fee_category || 'OTHER',
+      amount: Number(it.amount || 0),
+      due_date: it.due_date || null,
+      notes: it.notes || null,
+    }));
+};
 
 const normalizeStudentFee = (item: any): ParentStudentFeeData => {
   const history: ParentFeePaymentItem[] = Array.isArray(item.payment_history)
@@ -86,6 +134,7 @@ const normalizeStudentFee = (item: any): ParentStudentFeeData => {
     admission_number: item.admission_number || item.registration_no,
     registration_no: item.registration_no,
     student_name: item.student_name || 'Student',
+    father_name: item.father_name,
     academic_year_id: item.academic_year_id ? Number(item.academic_year_id) : undefined,
     year_name: item.year_name,
     class_id: item.class_id ? Number(item.class_id) : null,
@@ -96,9 +145,12 @@ const normalizeStudentFee = (item: any): ParentStudentFeeData => {
     balance_amount: Number(item.balance_amount || 0),
     payment_status: item.payment_status || 'Pending',
     due_date: item.due_date || null,
-    fee_breakdown: item.fee_breakdown || undefined,
+    organization: item.organization || null,
+    fee_items: extractFeeItems(item),
+    fee_breakdown: item.fee_structure || item.fee_breakdown || undefined,
     payment_history: history.map((p) => ({
       ...p,
+      particulars: p.particulars || p.remarks || String(p.payment_type || 'Tuition Fee').replace(/_/g, ' '),
       paid_amount: Number(p.paid_amount || 0),
       total_fee_snapshot: Number(p.total_fee_snapshot || 0),
       balance_after_payment: Number(p.balance_after_payment || 0),
@@ -145,6 +197,70 @@ export const feesService = {
       year_name: raw.year_name,
       students: list,
     };
+  },
+
+  async getTeacherClassFees(params: {
+    academicYearId?: number;
+    classId?: number | string;
+    section?: string;
+    search?: string;
+  }): Promise<{
+    success: boolean;
+    summary?: any;
+    students: ParentStudentFeeData[];
+  }> {
+    const session = await storage.getUserSession<any>();
+    const orgId = Number(session?.org_id || APP_CONFIG.defaultOrgId || 1001);
+
+    const response = await api.get('/fees', {
+      params: {
+        action: 'GET_STUDENT_FEES',
+        org_id: orgId,
+        ...(params.academicYearId ? { academic_year_id: params.academicYearId } : {}),
+        ...(params.classId ? { class_id: params.classId } : {}),
+        ...(params.section ? { section: params.section } : {}),
+        ...(params.search ? { search: params.search } : {}),
+        page: 1,
+        limit: 200,
+      },
+      headers: {
+        org_id: String(orgId),
+      },
+    });
+
+    const raw = response.data || {};
+    const list = Array.isArray(raw.data) ? raw.data.map(normalizeStudentFee) : [];
+    return {
+      success: Boolean(raw.success),
+      summary: raw.summary,
+      students: list,
+    };
+  },
+
+  async getStudentFeeHistory(
+    studentId: number | string,
+    academicYearId?: number
+  ): Promise<ParentStudentFeeData | null> {
+    const session = await storage.getUserSession<any>();
+    const orgId = Number(session?.org_id || APP_CONFIG.defaultOrgId || 1001);
+
+    const response = await api.get('/fees', {
+      params: {
+        action: 'GET_STUDENT_FEE_HISTORY',
+        org_id: orgId,
+        student_id: studentId,
+        ...(academicYearId ? { academic_year_id: academicYearId } : {}),
+      },
+      headers: {
+        org_id: String(orgId),
+      },
+    });
+
+    const raw = response.data || {};
+    if (raw.success && raw.data) {
+      return normalizeStudentFee(raw.data);
+    }
+    return null;
   },
 };
 

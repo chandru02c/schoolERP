@@ -40,17 +40,27 @@ import AppCard from '../../../components/common/AppCard';
 import PageHeader from '../../../components/common/PageHeader';
 import { attendanceApi } from '../../../api/attendanceApi';
 import { academicApi } from '../../../api/academicApi';
-import { classApi } from '../../../api/classApi';
 import { StudentAttendanceItem, AttendanceStatusCode, SaveAttendancePayload } from '../../../types/attendance';
 import { AcademicYear } from '../../../types/academic';
+import { sessionService } from '../../../utils/sessionService';
 import toast from 'react-hot-toast';
 
 export const TeacherMarkAttendancePage: React.FC = () => {
   const { teacherId } = useParams<{ teacherId: string }>();
   const [searchParams] = useSearchParams();
 
+  const resolvedTeacherId = useMemo(() => {
+    const candidates = [teacherId, sessionService.getTeacherId()];
+    for (const c of candidates) {
+      const parsed = Number(c);
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+    return undefined;
+  }, [teacherId]);
+
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
   const [classes, setClasses] = useState<any[]>([]);
+  const [noClassTeacherAssignment, setNoClassTeacherAssignment] = useState(false);
 
   const [selectedAcademicId, setSelectedAcademicId] = useState<string>('');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
@@ -66,60 +76,50 @@ export const TeacherMarkAttendancePage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const loadInitialData = async () => {
+  const loadClassTeacherClasses = async (yearId?: number) => {
+    if (!resolvedTeacherId) {
+      setClasses([]);
+      setNoClassTeacherAssignment(true);
+      return;
+    }
     try {
-      // 1. Fetch Academic Years
-      const yearRes = await academicApi.getYears();
-      if (yearRes.success && yearRes.data && yearRes.data.length > 0) {
-        setAcademicYears(yearRes.data);
-        const active = yearRes.data.find((y: AcademicYear) => y.status === 'ACTIVE') || yearRes.data[0];
-        if (active) setSelectedAcademicId(String(active.academic_year_id));
-      }
+      const assignRes = await academicApi.getTeacherAssignments(resolvedTeacherId, yearId);
+      const classTeacherSets = Array.isArray(assignRes.data?.class_teacher_sets)
+        ? assignRes.data.class_teacher_sets
+        : [];
 
-      // 2. Fetch Classes with Sections
-      let loadedClasses: any[] = [];
-      try {
-        const classRes = await classApi.getClasses({ limit: 100 });
-        if (classRes.success && Array.isArray(classRes.data) && classRes.data.length > 0) {
-          loadedClasses = classRes.data;
+      const classMap = new Map<string, any>();
+      classTeacherSets.forEach((s: any) => {
+        const cId = String(s.class_id || s.academic_set_id);
+        if (!classMap.has(cId)) {
+          classMap.set(cId, {
+            class_id: s.class_id || s.academic_set_id,
+            class_name: s.class_name || `Class ${s.class_id}`,
+            sections: [],
+          });
         }
-      } catch (err) {
-        console.warn('Could not fetch from classApi, trying academicApi sets fallback', err);
-      }
-
-      // Fallback to Academic Sets if classApi returned empty
-      if (loadedClasses.length === 0) {
-        try {
-          const setsRes = await academicApi.getSets();
-          if (setsRes.success && Array.isArray(setsRes.data) && setsRes.data.length > 0) {
-            const classMap = new Map<string, any>();
-            setsRes.data.forEach((s: any) => {
-              const cId = String(s.class_id || s.academic_set_id);
-              if (!classMap.has(cId)) {
-                classMap.set(cId, {
-                  class_id: s.class_id || s.academic_set_id,
-                  class_name: s.class_name || `Class ${s.class_id}`,
-                  sections: [],
-                });
-              }
-              if (s.section) {
-                const existing = classMap.get(cId);
-                if (!existing.sections.some((sec: any) => sec.section_name === s.section)) {
-                  existing.sections.push({
-                    class_section_id: s.academic_set_id || s.section,
-                    section_name: s.section,
-                  });
-                }
-              }
+        if (s.section) {
+          const existing = classMap.get(cId);
+          if (!existing.sections.some((sec: any) => sec.section_name === s.section)) {
+            existing.sections.push({
+              class_section_id: s.academic_set_id || s.section,
+              section_name: s.section,
             });
-            loadedClasses = Array.from(classMap.values());
           }
-        } catch {}
+        }
+      });
+
+      const loadedClasses = Array.from(classMap.values());
+      setClasses(loadedClasses);
+      setNoClassTeacherAssignment(loadedClasses.length === 0);
+
+      if (loadedClasses.length === 0) {
+        setSelectedClassId('');
+        setSelectedSectionId('0');
+        setStudents([]);
+        return;
       }
 
-      setClasses(loadedClasses);
-
-      // Check query parameters passed from My Classes or other links
       const queryClassId = searchParams.get('class_id');
       const queryClassName = searchParams.get('class');
       const querySection = searchParams.get('section');
@@ -137,18 +137,42 @@ export const TeacherMarkAttendancePage: React.FC = () => {
 
       if (matchedClass) {
         setSelectedClassId(String(matchedClass.class_id));
-
         if (querySection) {
           const matchedSec = matchedClass.sections?.find(
             (s: any) => s.section_name?.toLowerCase() === querySection.toLowerCase()
           );
           if (matchedSec) {
             setSelectedSectionId(String(matchedSec.section_name || matchedSec.class_section_id));
-          } else {
-            setSelectedSectionId(querySection);
+          } else if (matchedClass.sections?.[0]) {
+            setSelectedSectionId(String(matchedClass.sections[0].section_name || matchedClass.sections[0].class_section_id));
           }
+        } else if (matchedClass.sections?.length === 1) {
+          setSelectedSectionId(String(matchedClass.sections[0].section_name || matchedClass.sections[0].class_section_id));
         }
       }
+    } catch (e) {
+      console.error('Failed to load class teacher assignments', e);
+      setClasses([]);
+      setNoClassTeacherAssignment(true);
+    }
+  };
+
+  const loadInitialData = async () => {
+    try {
+      // 1. Fetch Academic Years
+      let activeYearId: number | undefined;
+      const yearRes = await academicApi.getYears();
+      if (yearRes.success && yearRes.data && yearRes.data.length > 0) {
+        setAcademicYears(yearRes.data);
+        const active = yearRes.data.find((y: AcademicYear) => y.status === 'ACTIVE' || y.is_active) || yearRes.data[0];
+        if (active) {
+          activeYearId = active.academic_year_id;
+          setSelectedAcademicId(String(active.academic_year_id));
+        }
+      }
+
+      // 2. Fetch ONLY classes where logged-in teacher is assigned as Class Teacher
+      await loadClassTeacherClasses(activeYearId);
     } catch (e) {
       console.error('Failed to load initial attendance data', e);
     }
@@ -325,6 +349,12 @@ export const TeacherMarkAttendancePage: React.FC = () => {
         }
       />
 
+      {noClassTeacherAssignment && (
+        <Alert severity="info" sx={{ mb: 2.5 }}>
+          You are not assigned as a Class Teacher for any class in the selected academic year. Only classes where you are assigned as Class Teacher appear here.
+        </Alert>
+      )}
+
       <AppCard sx={{ mb: 3 }}>
         <Grid container spacing={2} alignItems="center">
           <Grid item xs={12} sm={3}>
@@ -334,7 +364,11 @@ export const TeacherMarkAttendancePage: React.FC = () => {
               size="small"
               label="Academic Year"
               value={selectedAcademicId}
-              onChange={(e) => setSelectedAcademicId(e.target.value)}
+              onChange={(e) => {
+                const nextYear = e.target.value;
+                setSelectedAcademicId(nextYear);
+                loadClassTeacherClasses(nextYear ? Number(nextYear) : undefined);
+              }}
             >
               {academicYears.map((y) => (
                 <MenuItem key={y.academic_year_id} value={String(y.academic_year_id)}>
@@ -356,6 +390,9 @@ export const TeacherMarkAttendancePage: React.FC = () => {
                 setSelectedSectionId('0');
               }}
             >
+              <MenuItem value="" disabled>
+                {classes.length === 0 ? 'No Class Teacher class assigned' : 'Select Class'}
+              </MenuItem>
               {classes.map((c) => (
                 <MenuItem key={c.class_id || c.id} value={String(c.class_id || c.id)}>
                   {c.class_name || c.name || `Class ${c.class_id || c.id}`}

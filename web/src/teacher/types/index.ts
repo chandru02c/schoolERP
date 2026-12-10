@@ -115,14 +115,27 @@ export interface AssignmentSubmission {
   attachment_url?: string;
 }
 
+export interface GradingScaleItem {
+  grade: string;
+  min_percentage: number;
+  max_percentage: number;
+  description?: string;
+}
+
 export interface ExamSubjectItem {
   exam_id: number;
   subject_name: string;
+  subject_type?: 'MAIN' | 'CO_SCHOLASTIC';
   teacher_id?: number;
   teacher_name?: string;
   max_marks: number;
   passing_marks: number;
   exam_date?: string;
+  term_id?: number;
+  term_name?: string;
+  enable_grading?: boolean;
+  grading_scale?: GradingScaleItem[] | null;
+  is_published?: boolean;
   status?: string;
   evaluated_count?: number;
   total_students_count?: number;
@@ -137,13 +150,18 @@ export interface ExamScheduleItem {
   set_name?: string;
   academic_set_id?: number;
   academic_year_id?: number;
+  term_id?: number;
+  term_name?: string;
   subject: string;
+  subject_type?: 'MAIN' | 'CO_SCHOLASTIC';
   date: string;
   start_time: string;
   end_time: string;
   max_marks: number;
   pass_marks: number;
   room_no: string;
+  enable_grading?: boolean;
+  grading_scale?: GradingScaleItem[] | null;
   status?: string;
   teacher_id?: number;
   teacher_name?: string;

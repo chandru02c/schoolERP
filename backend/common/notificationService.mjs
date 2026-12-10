@@ -743,6 +743,298 @@ export async function notifyMarksEntry(
     }
 }
 
+/**
+ * Resolves all active parent user IDs linked to a given student within an org.
+ */
+async function findParentUserIdsForStudent(org_id, studentId, dbQueryRaw) {
+    const parentRows = await dbQueryRaw(
+        `SELECT DISTINCT parent_user_id
+         FROM (
+             SELECT id AS parent_user_id
+             FROM school.mobile_user_credentials
+             WHERE org_id = $1::BIGINT
+               AND user_type = 'PARENT'
+               AND status = 'ACTIVE'
+               AND (
+                   mapped_student_ids @> jsonb_build_array($2::BIGINT)
+                   OR mapped_student_ids @> jsonb_build_array($2::TEXT)
+                   OR mapped_student_ids @> jsonb_build_array($2::INT)
+                   OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $2::BIGINT))
+                   OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $2::BIGINT))
+                   OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $2::TEXT))
+                   OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $2::TEXT))
+               )
+
+             UNION
+
+             SELECT psm.parent_id AS parent_user_id
+             FROM school.parent_student_mapping psm
+             WHERE psm.org_id = $1::BIGINT
+               AND psm.student_id = $2::BIGINT
+               AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
+
+             UNION
+
+             SELECT muc.id AS parent_user_id
+             FROM school.parent_student_mapping psm
+             JOIN school.mobile_parent_auth mpa ON mpa.id = psm.parent_id AND mpa.org_id = psm.org_id
+             JOIN school.mobile_user_credentials muc ON (muc.email = mpa.email OR muc.phone_number = mpa.phone) AND muc.org_id = psm.org_id
+             WHERE psm.org_id = $1::BIGINT
+               AND psm.student_id = $2::BIGINT
+               AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
+               AND muc.status = 'ACTIVE'
+
+             UNION
+
+             SELECT muc.id AS parent_user_id
+             FROM school.student_master sm
+             JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+             JOIN school.mobile_user_credentials muc ON muc.org_id = sm.org_id AND muc.user_type = 'PARENT' AND muc.status = 'ACTIVE'
+               AND (
+                   (muc.phone_number IS NOT NULL AND muc.phone_number <> '' AND (
+                       muc.phone_number = adm.father_mobile OR muc.phone_number = adm.mother_mobile OR muc.phone_number = adm.guardian_mobile OR muc.phone_number = adm.primary_contact_number
+                   ))
+                   OR
+                   (muc.email IS NOT NULL AND muc.email <> '' AND (
+                       LOWER(muc.email) = LOWER(adm.father_email) OR LOWER(muc.email) = LOWER(adm.mother_email) OR LOWER(muc.email) = LOWER(adm.guardian_email)
+                   ))
+               )
+             WHERE sm.student_id = $2::BIGINT
+               AND sm.org_id = $1::BIGINT
+         ) combined;`,
+        [Number(org_id), Number(studentId)]
+    );
+    return (parentRows || [])
+        .map((r) => Number(r.parent_user_id))
+        .filter((id) => !Number.isNaN(id) && id > 0);
+}
+
+// =============================================================================
+// SCENARIO 4: EXAM PUBLISHED NOTIFICATION
+// Dispatches in-app & push notification to parents when an exam is published.
+// =============================================================================
+export async function notifyExamPublished(
+    { org_id, exam_id = null, exam_name = null, academic_set_id = null, teacher_id = 0 },
+    dbExecute,
+    dbQueryRaw
+) {
+    if (!org_id) return { success: false, message: 'Missing org_id' };
+
+    try {
+        let resolvedExamName = exam_name;
+        let resolvedSetId = academic_set_id;
+        let resolvedExamId = exam_id;
+
+        if (exam_id) {
+            const examRows = await dbQueryRaw(
+                `SELECT exam_id, exam_name, academic_set_id
+                 FROM school.academic_exam
+                 WHERE exam_id = $1::BIGINT AND org_id = $2::BIGINT AND is_deleted = FALSE
+                 LIMIT 1;`,
+                [Number(exam_id), Number(org_id)]
+            );
+            if (examRows?.[0]) {
+                resolvedExamName = resolvedExamName || examRows[0].exam_name;
+                resolvedSetId = resolvedSetId || examRows[0].academic_set_id;
+            }
+        }
+
+        if (!resolvedExamName || !resolvedSetId) {
+            return { success: false, message: 'Unable to resolve exam details for notification.' };
+        }
+
+        // Fetch students enrolled in this academic set (with marks or enrolled)
+        const studentRows = await dbQueryRaw(
+            `SELECT DISTINCT
+                e.student_id,
+                COALESCE(
+                    NULLIF(TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)), ''),
+                    sm.student_code
+                ) AS student_name
+             FROM school.student_enrollment e
+             JOIN school.student_master sm ON sm.student_id = e.student_id AND sm.org_id = e.org_id
+             LEFT JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+             WHERE e.org_id = $1::BIGINT
+               AND e.academic_set_id = $2::BIGINT
+               AND e.is_deleted = FALSE;`,
+            [Number(org_id), Number(resolvedSetId)]
+        );
+
+        let notifiedCount = 0;
+        const notifiedKeys = new Set();
+
+        for (const stu of (studentRows || [])) {
+            const studentId = Number(stu.student_id);
+            if (!studentId) continue;
+
+            const parentIds = await findParentUserIdsForStudent(org_id, studentId, dbQueryRaw);
+            const title = `Exam Results Published: ${resolvedExamName}`;
+            const message = `Exam results for ${resolvedExamName} have been published.`;
+
+            for (const parentUserId of parentIds) {
+                const dedupeKey = `${parentUserId}_${studentId}`;
+                if (notifiedKeys.has(dedupeKey)) continue;
+                notifiedKeys.add(dedupeKey);
+
+                await storeNotification(
+                    {
+                        org_id,
+                        user_id: parentUserId,
+                        role_type: 'PARENT',
+                        title,
+                        message,
+                        notification_type: 'EXAM_PUBLISHED',
+                        reference_id: String(resolvedExamId || resolvedSetId),
+                        created_by: teacher_id || 0,
+                        metadata: {
+                            exam_id: resolvedExamId ? Number(resolvedExamId) : null,
+                            exam_name: resolvedExamName,
+                            academic_set_id: Number(resolvedSetId),
+                            student_id: studentId,
+                            student_name: stu.student_name,
+                            screen: 'ParentResults',
+                            type: 'result'
+                        }
+                    },
+                    dbExecute
+                );
+
+                await sendPushNotification(
+                    {
+                        org_id,
+                        user_id: parentUserId,
+                        role_type: 'PARENT',
+                        title,
+                        message,
+                        notification_type: 'EXAM_PUBLISHED',
+                        reference_id: String(resolvedExamId || resolvedSetId),
+                        data: {
+                            exam_id: resolvedExamId ? String(resolvedExamId) : '',
+                            exam_name: resolvedExamName,
+                            student_id: String(studentId),
+                            screen: 'ParentResults',
+                            notification_type: 'EXAM_PUBLISHED'
+                        }
+                    },
+                    dbExecute,
+                    dbQueryRaw
+                );
+
+                notifiedCount++;
+            }
+        }
+
+        return { success: true, notifiedCount };
+    } catch (err) {
+        console.error('[notifyExamPublished] Exception:', err);
+        return { success: false, error: err.message };
+    }
+}
+
+// =============================================================================
+// SCENARIO 5: REPORT CARD PUBLISHED NOTIFICATION
+// Dispatches in-app & push notification to parents when report cards are published.
+// =============================================================================
+export async function notifyReportCardPublished(
+    { org_id, academic_year_id, academic_set_id, term_id, term_name = 'Term', published_by = 0 },
+    dbExecute,
+    dbQueryRaw
+) {
+    if (!org_id || !academic_year_id || !academic_set_id || !term_id) {
+        return { success: false, message: 'Missing required report card parameters.' };
+    }
+
+    try {
+        const rcRows = await dbQueryRaw(
+            `SELECT
+                rc.report_card_id,
+                rc.student_id,
+                t.term_name,
+                COALESCE(
+                    NULLIF(TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)), ''),
+                    sm.student_code
+                ) AS student_name
+             FROM school.student_report_card rc
+             JOIN school.academic_term t ON t.term_id = rc.term_id AND t.org_id = rc.org_id
+             JOIN school.student_master sm ON sm.student_id = rc.student_id AND sm.org_id = rc.org_id
+             LEFT JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+             WHERE rc.org_id = $1::BIGINT
+               AND rc.academic_year_id = $2::BIGINT
+               AND rc.academic_set_id = $3::BIGINT
+               AND rc.term_id = $4::BIGINT
+               AND rc.is_published = TRUE
+               AND rc.is_deleted = FALSE;`,
+            [Number(org_id), Number(academic_year_id), Number(academic_set_id), Number(term_id)]
+        );
+
+        let notifiedCount = 0;
+
+        for (const rc of (rcRows || [])) {
+            const studentId = Number(rc.student_id);
+            const resolvedTermName = rc.term_name || term_name || 'Term';
+            const parentIds = await findParentUserIdsForStudent(org_id, studentId, dbQueryRaw);
+            const title = `${resolvedTermName} Report Card Available`;
+            const message = `Your child's ${resolvedTermName} report card is now available.`;
+
+            for (const parentUserId of parentIds) {
+                await storeNotification(
+                    {
+                        org_id,
+                        user_id: parentUserId,
+                        role_type: 'PARENT',
+                        title,
+                        message,
+                        notification_type: 'REPORT_CARD_PUBLISHED',
+                        reference_id: String(rc.report_card_id),
+                        created_by: published_by || 0,
+                        metadata: {
+                            report_card_id: Number(rc.report_card_id),
+                            academic_year_id: Number(academic_year_id),
+                            academic_set_id: Number(academic_set_id),
+                            term_id: Number(term_id),
+                            term_name: resolvedTermName,
+                            student_id: studentId,
+                            student_name: rc.student_name,
+                            screen: 'ParentReportCards',
+                            type: 'report_card'
+                        }
+                    },
+                    dbExecute
+                );
+
+                await sendPushNotification(
+                    {
+                        org_id,
+                        user_id: parentUserId,
+                        role_type: 'PARENT',
+                        title,
+                        message,
+                        notification_type: 'REPORT_CARD_PUBLISHED',
+                        reference_id: String(rc.report_card_id),
+                        data: {
+                            report_card_id: String(rc.report_card_id),
+                            term_id: String(term_id),
+                            term_name: resolvedTermName,
+                            student_id: String(studentId),
+                            screen: 'ParentReportCards',
+                            notification_type: 'REPORT_CARD_PUBLISHED'
+                        }
+                    },
+                    dbExecute,
+                    dbQueryRaw
+                );
+
+                notifiedCount++;
+            }
+        }
+
+        return { success: true, notifiedCount };
+    } catch (err) {
+        console.error('[notifyReportCardPublished] Exception:', err);
+        return { success: false, error: err.message };
+    }
+}
+
 // =============================================================================
 // SCENARIO 4: FEE PAYMENT REMINDER NOTIFICATION
 // Identifies all linked parents for targeted students (or class) and dispatches
