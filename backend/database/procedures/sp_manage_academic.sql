@@ -121,6 +121,7 @@ DECLARE
     v_exams_list JSONB;
     v_scholastic_subjects JSONB;
     v_co_scholastic_subjects JSONB;
+    v_extra_co_curriculum JSONB;
     v_grading_legend JSONB;
     v_total_max NUMERIC(10,2);
     v_total_obtained NUMERIC(10,2);
@@ -1919,20 +1920,32 @@ BEGIN
             RETURN;
         END IF;
 
-        -- Distinct published exams in this term + set
-        SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-            'exam_name', ex.exam_name,
-            'exam_type', ex.exam_type,
-            'exam_date', ex.exam_date
-        )), '[]'::jsonb)
+        -- Distinct published scholastic exams in this term + set
+        SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'exam_name', ex_summary.exam_name,
+                'exam_type', ex_summary.exam_type,
+                'exam_date', ex_summary.exam_date,
+                'max_marks', ex_summary.max_marks
+            ) ORDER BY ex_summary.exam_date ASC NULLS LAST, ex_summary.exam_name ASC
+        ), '[]'::jsonb)
         INTO v_exams_list
-        FROM school.academic_exam ex
-        WHERE ex.org_id = p_org_id
-          AND ex.academic_year_id = v_year_id
-          AND ex.academic_set_id = v_set_id
-          AND ex.term_id = v_term_id
-          AND ex.is_deleted = FALSE
-          AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED');
+        FROM (
+            SELECT
+                ex.exam_name,
+                MAX(ex.exam_type) AS exam_type,
+                MIN(ex.exam_date) AS exam_date,
+                MAX(ex.max_marks) AS max_marks
+            FROM school.academic_exam ex
+            WHERE ex.org_id = p_org_id
+              AND ex.academic_year_id = v_year_id
+              AND ex.academic_set_id = v_set_id
+              AND ex.term_id = v_term_id
+              AND ex.is_deleted = FALSE
+              AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED')
+              AND COALESCE(ex.subject_type, 'MAIN') = 'MAIN'
+            GROUP BY ex.exam_name
+        ) ex_summary;
 
         -- Resolve grading legend from published exams in this term or default
         SELECT (ARRAY_AGG(ex.grading_scale) FILTER (WHERE ex.grading_scale IS NOT NULL AND jsonb_typeof(ex.grading_scale) = 'array'))[1]
@@ -2094,6 +2107,32 @@ BEGIN
                 ORDER BY ex.subject_name ASC, ex.exam_date DESC
             ) cs;
 
+            -- Extra Co-Curriculum activities (Co-Scholastic subjects assigned to set without graded exams)
+            SELECT COALESCE(jsonb_agg(
+                jsonb_build_object(
+                    'activity_name', sta.subject_name,
+                    'status', '✓'
+                ) ORDER BY sta.subject_name ASC
+            ), '[]'::jsonb)
+            INTO v_extra_co_curriculum
+            FROM school.subject_teacher_assignment sta
+            WHERE sta.org_id = p_org_id
+              AND sta.academic_set_id = v_set_id
+              AND sta.is_deleted = FALSE
+              AND sta.status = 'ACTIVE'
+              AND UPPER(COALESCE(sta.subject_type, 'MAIN')) = 'CO_SCHOLASTIC'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM school.academic_exam ex
+                  WHERE ex.org_id = p_org_id
+                    AND ex.academic_year_id = v_year_id
+                    AND ex.academic_set_id = v_set_id
+                    AND ex.term_id = v_term_id
+                    AND ex.is_deleted = FALSE
+                    AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED')
+                    AND LOWER(TRIM(ex.subject_name)) = LOWER(TRIM(sta.subject_name))
+              );
+
             -- Overall percentage & grade
             v_overall_pct := CASE WHEN v_total_max > 0 THEN ROUND((v_total_obtained / v_total_max) * 100, 2) ELSE 0 END;
             v_overall_grade := NULL;
@@ -2184,6 +2223,7 @@ BEGIN
                 'exams_list', v_exams_list,
                 'scholastic_subjects', v_scholastic_subjects,
                 'co_scholastic_subjects', v_co_scholastic_subjects,
+                'extra_co_curriculum', COALESCE(v_extra_co_curriculum, '[]'::jsonb),
                 'attendance_summary', jsonb_build_object(
                     'total_working_days', COALESCE(v_total_working_days, 0),
                     'present_days', v_present_days,

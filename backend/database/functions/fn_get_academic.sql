@@ -1281,7 +1281,30 @@ BEGIN
                 'present_days', rc.present_days,
                 'absent_days', rc.absent_days,
                 'attendance_percentage', rc.attendance_percentage,
-                'report_data', rc.report_data,
+                'report_data', jsonb_set(
+                    COALESCE(rc.report_data, '{}'::jsonb),
+                    '{organization}',
+                    jsonb_build_object(
+                        'org_id', o.org_id,
+                        'org_code', o.org_code,
+                        'organization_name', COALESCE(NULLIF(TRIM(o.organization_name), ''), rc.report_data->'organization'->>'organization_name'),
+                        'organization_logo_url', COALESCE(NULLIF(TRIM(o.organization_logo_url), ''), NULLIF(TRIM(o.logo_url), ''), rc.report_data->'organization'->>'organization_logo_url'),
+                        'logo_url', COALESCE(NULLIF(TRIM(o.organization_logo_url), ''), NULLIF(TRIM(o.logo_url), ''), rc.report_data->'organization'->>'logo_url'),
+                        'school_image_url', COALESCE(NULLIF(TRIM(o.school_image_url), ''), rc.report_data->'organization'->>'school_image_url'),
+                        'affiliation_name', COALESCE(NULLIF(TRIM(o.affiliation_name), ''), rc.report_data->'organization'->>'affiliation_name'),
+                        'affiliation_number', COALESCE(NULLIF(TRIM(o.affiliation_number), ''), rc.report_data->'organization'->>'affiliation_number'),
+                        'address_line_1', COALESCE(NULLIF(TRIM(o.address_line_1), ''), rc.report_data->'organization'->>'address_line_1'),
+                        'address_line_2', COALESCE(NULLIF(TRIM(o.address_line_2), ''), rc.report_data->'organization'->>'address_line_2'),
+                        'city', COALESCE(NULLIF(TRIM(o.city), ''), rc.report_data->'organization'->>'city'),
+                        'state', COALESCE(NULLIF(TRIM(o.state), ''), rc.report_data->'organization'->>'state'),
+                        'country', COALESCE(NULLIF(TRIM(o.country), ''), rc.report_data->'organization'->>'country'),
+                        'postal_code', COALESCE(NULLIF(TRIM(o.postal_code), ''), rc.report_data->'organization'->>'postal_code'),
+                        'phone_number', COALESCE(NULLIF(TRIM(o.phone_number), ''), rc.report_data->'organization'->>'phone_number'),
+                        'email', COALESCE(NULLIF(TRIM(o.email), ''), rc.report_data->'organization'->>'email'),
+                        'website', COALESCE(NULLIF(TRIM(o.website), ''), rc.report_data->'organization'->>'website')
+                    ),
+                    TRUE
+                ),
                 'status', rc.status,
                 'is_published', rc.is_published,
                 'generated_at', rc.generated_at,
@@ -1290,6 +1313,7 @@ BEGIN
         ), '[]'::jsonb)
         INTO v_data
         FROM school.student_report_card rc
+        JOIN school.organization o ON rc.org_id = o.org_id AND o.is_deleted = FALSE
         JOIN school.academic_year ay ON rc.academic_year_id = ay.academic_year_id AND rc.org_id = ay.org_id
         JOIN school.academic_term t ON rc.term_id = t.term_id AND rc.org_id = t.org_id
         JOIN school.student_master sm ON rc.student_id = sm.student_id AND rc.org_id = sm.org_id
