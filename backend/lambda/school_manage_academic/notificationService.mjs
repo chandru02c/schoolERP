@@ -344,70 +344,9 @@ export async function notifyStudentAbsent(
         };
 
         // 2. Identify ALL linked parents for this student within the organization
-        // Checks mobile_user_credentials (mapped_student_ids), parent_student_mapping, and admission contacts
-        const parentRows = await dbQueryRaw(
-            `SELECT DISTINCT parent_user_id, parent_name
-             FROM (
-                 -- 1. From mobile_user_credentials where mapped_student_ids contains student_id (numeric, string, or object)
-                 SELECT id AS parent_user_id, COALESCE(parent_name, 'Parent') AS parent_name
-                 FROM school.mobile_user_credentials
-                 WHERE org_id = $1::BIGINT
-                   AND user_type = 'PARENT'
-                   AND status = 'ACTIVE'
-                   AND (
-                       mapped_student_ids @> jsonb_build_array($2::BIGINT)
-                       OR mapped_student_ids @> jsonb_build_array($2::TEXT)
-                       OR mapped_student_ids @> jsonb_build_array($2::INT)
-                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $2::BIGINT))
-                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $2::BIGINT))
-                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $2::TEXT))
-                       OR mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $2::TEXT))
-                   )
+        const parentIds = await findParentUserIdsForStudent(org_id, student_id, dbQueryRaw);
 
-                 UNION
-
-                 -- 2. From parent_student_mapping
-                 SELECT psm.parent_id AS parent_user_id, 'Parent' AS parent_name
-                 FROM school.parent_student_mapping psm
-                 WHERE psm.org_id = $1::BIGINT
-                   AND psm.student_id = $2::BIGINT
-                   AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
-
-                 UNION
-
-                 -- 3. Resolve credential id for parent_student_mapping entries linked to mobile_parent_auth
-                 SELECT muc.id AS parent_user_id, COALESCE(muc.parent_name, 'Parent') AS parent_name
-                 FROM school.parent_student_mapping psm
-                 JOIN school.mobile_parent_auth mpa ON mpa.id = psm.parent_id AND mpa.org_id = psm.org_id
-                 JOIN school.mobile_user_credentials muc ON (muc.email = mpa.email OR muc.phone_number = mpa.phone) AND muc.org_id = psm.org_id
-                 WHERE psm.org_id = $1::BIGINT
-                   AND psm.student_id = $2::BIGINT
-                   AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
-                   AND muc.status = 'ACTIVE'
-
-                 UNION
-
-                 -- 4. Match student's admission contact phone/email to mobile_user_credentials
-                 SELECT muc.id AS parent_user_id, COALESCE(muc.parent_name, 'Parent') AS parent_name
-                 FROM school.student_master sm
-                 JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
-                 JOIN school.mobile_user_credentials muc ON muc.org_id = sm.org_id AND muc.user_type = 'PARENT' AND muc.status = 'ACTIVE'
-                   AND (
-                       (muc.phone_number IS NOT NULL AND muc.phone_number <> '' AND (
-                           muc.phone_number = adm.father_mobile OR muc.phone_number = adm.mother_mobile OR muc.phone_number = adm.guardian_mobile OR muc.phone_number = adm.primary_contact_number
-                       ))
-                       OR
-                       (muc.email IS NOT NULL AND muc.email <> '' AND (
-                           LOWER(muc.email) = LOWER(adm.father_email) OR LOWER(muc.email) = LOWER(adm.mother_email) OR LOWER(muc.email) = LOWER(adm.guardian_email)
-                       ))
-                   )
-                 WHERE sm.student_id = $2::BIGINT
-                   AND sm.org_id = $1::BIGINT
-             ) combined;`,
-            [Number(org_id), Number(student_id)]
-        );
-
-        if (!parentRows || parentRows.length === 0) {
+        if (!parentIds || parentIds.length === 0) {
             console.log(`[notifyStudentAbsent] No registered parent accounts found for student ${student_id} in org ${org_id}`);
             return { success: true, notifiedCount: 0 };
         }
@@ -419,9 +358,26 @@ export async function notifyStudentAbsent(
 
         let notifiedCount = 0;
 
-        for (const p of parentRows) {
-            const parentUserId = Number(p.parent_user_id);
+        for (const parentUserId of parentIds) {
             if (!parentUserId || isNaN(parentUserId) || parentUserId <= 0) continue;
+
+            // Guard against concurrent/duplicate notifications within a short window for the same date & session
+            const recentDup = await dbQueryRaw(
+                `SELECT 1
+                 FROM school.notification_master
+                 WHERE org_id = $1::BIGINT
+                   AND user_id = $2::BIGINT
+                   AND notification_type = 'STUDENT_ABSENT'
+                   AND reference_id = $3::VARCHAR
+                   AND COALESCE(metadata->>'attendance_date', '') = $4::TEXT
+                   AND COALESCE(metadata->>'session', '') = $5::TEXT
+                   AND created_on >= (CURRENT_TIMESTAMP - INTERVAL '2 minutes')
+                 LIMIT 1;`,
+                [Number(org_id), parentUserId, String(student_id), dateStr, String(session || 'Daily')]
+            );
+            if (recentDup && recentDup.length > 0) {
+                continue;
+            }
 
             console.log(`[notifyStudentAbsent] Storing notification and sending push to parent ${parentUserId} for absent student ${student_id} in org ${org_id}`);
 
@@ -462,6 +418,7 @@ export async function notifyStudentAbsent(
                     reference_id: String(student_id),
                     data: {
                         student_id: String(student_id),
+                        attendance_date: dateStr,
                         screen: 'ParentAttendance',
                         notification_type: 'STUDENT_ABSENT'
                     }
@@ -660,33 +617,9 @@ export async function notifyMarksEntry(
             const message = `Marks summary for ${studentName} in ${exam.subject_name}: ${marksSummary}.`;
 
             // Identify linked parents for this student
-            const parentRows = await dbQueryRaw(
-                `SELECT DISTINCT parent_user_id
-                 FROM (
-                     SELECT id AS parent_user_id
-                     FROM school.mobile_user_credentials
-                     WHERE org_id = $1::BIGINT
-                       AND user_type = 'PARENT'
-                       AND status = 'ACTIVE'
-                       AND (
-                           mapped_student_ids @> jsonb_build_array($2::BIGINT)
-                           OR mapped_student_ids @> jsonb_build_array($2::TEXT)
-                       )
+            const parentIds = await findParentUserIdsForStudent(org_id, studentId, dbQueryRaw);
 
-                     UNION
-
-                     SELECT psm.parent_id AS parent_user_id
-                     FROM school.parent_student_mapping psm
-                     WHERE psm.org_id = $1::BIGINT
-                       AND psm.student_id = $2::BIGINT
-                       AND psm.status = 'Active'
-                 ) combined;`,
-                [Number(org_id), studentId]
-            );
-
-            for (const p of (parentRows || [])) {
-                const parentUserId = Number(p.parent_user_id);
-
+            for (const parentUserId of parentIds) {
                 await storeNotification(
                     {
                         org_id,
@@ -707,7 +640,7 @@ export async function notifyMarksEntry(
                             max_marks: maxMarks,
                             grade,
                             is_absent: isAbsent,
-                            screen: 'ParentMarks'
+                            screen: 'ParentResults'
                         }
                     },
                     dbExecute
@@ -725,7 +658,7 @@ export async function notifyMarksEntry(
                         data: {
                             exam_id: String(exam_id),
                             student_id: String(studentId),
-                            screen: 'ParentMarks'
+                            screen: 'ParentResults'
                         }
                     },
                     dbExecute,
@@ -744,12 +677,13 @@ export async function notifyMarksEntry(
 }
 
 /**
- * Resolves all active parent user IDs linked to a given student within an org.
+ * Resolves all active parent user IDs (mobile_user_credentials.id) linked to a given student within an org.
  */
-async function findParentUserIdsForStudent(org_id, studentId, dbQueryRaw) {
+export async function findParentUserIdsForStudent(org_id, studentId, dbQueryRaw) {
     const parentRows = await dbQueryRaw(
         `SELECT DISTINCT parent_user_id
          FROM (
+             -- 1. From mobile_user_credentials where mapped_student_ids contains student_id
              SELECT id AS parent_user_id
              FROM school.mobile_user_credentials
              WHERE org_id = $1::BIGINT
@@ -767,25 +701,25 @@ async function findParentUserIdsForStudent(org_id, studentId, dbQueryRaw) {
 
              UNION
 
-             SELECT psm.parent_id AS parent_user_id
-             FROM school.parent_student_mapping psm
-             WHERE psm.org_id = $1::BIGINT
-               AND psm.student_id = $2::BIGINT
-               AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
-
-             UNION
-
+             -- 2. Resolve credential id for parent_student_mapping entries linked via mobile_parent_auth
              SELECT muc.id AS parent_user_id
              FROM school.parent_student_mapping psm
              JOIN school.mobile_parent_auth mpa ON mpa.id = psm.parent_id AND mpa.org_id = psm.org_id
-             JOIN school.mobile_user_credentials muc ON (muc.email = mpa.email OR muc.phone_number = mpa.phone) AND muc.org_id = psm.org_id
+             JOIN school.mobile_user_credentials muc
+               ON muc.org_id = psm.org_id
+              AND muc.user_type = 'PARENT'
+              AND muc.status = 'ACTIVE'
+              AND (
+                  (COALESCE(mpa.email, '') <> '' AND LOWER(muc.email) = LOWER(mpa.email))
+                  OR (COALESCE(mpa.phone, '') <> '' AND muc.phone_number = mpa.phone)
+              )
              WHERE psm.org_id = $1::BIGINT
                AND psm.student_id = $2::BIGINT
                AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
-               AND muc.status = 'ACTIVE'
 
              UNION
 
+             -- 3. Match student's admission contact phone/email to mobile_user_credentials
              SELECT muc.id AS parent_user_id
              FROM school.student_master sm
              JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
@@ -827,7 +761,7 @@ export async function notifyExamPublished(
 
         if (exam_id) {
             const examRows = await dbQueryRaw(
-                `SELECT exam_id, exam_name, academic_set_id
+                `SELECT exam_id, exam_name, academic_set_id, COALESCE(is_published, status = 'PUBLISHED') AS is_published
                  FROM school.academic_exam
                  WHERE exam_id = $1::BIGINT AND org_id = $2::BIGINT AND is_deleted = FALSE
                  LIMIT 1;`,
@@ -843,24 +777,66 @@ export async function notifyExamPublished(
             return { success: false, message: 'Unable to resolve exam details for notification.' };
         }
 
-        const studentRows = await dbQueryRaw(
+        // Verify at least one matching exam in this set is actually published
+        const publishedExamCheck = await dbQueryRaw(
+            `SELECT exam_id
+             FROM school.academic_exam
+             WHERE org_id = $1::BIGINT
+               AND academic_set_id = $2::BIGINT
+               AND exam_name = $3::VARCHAR
+               AND is_deleted = FALSE
+               AND (COALESCE(is_published, FALSE) = TRUE OR status = 'PUBLISHED')
+             LIMIT 1;`,
+            [Number(org_id), Number(resolvedSetId), String(resolvedExamName)]
+        );
+        if (!publishedExamCheck || publishedExamCheck.length === 0) {
+            return { success: true, notifiedCount: 0, message: 'Exam is not published yet.' };
+        }
+
+        // Identify students in this academic set whose published marks exist (fallback to active enrolled students)
+        let studentRows = await dbQueryRaw(
             `SELECT DISTINCT
-                e.student_id,
+                m.student_id,
                 COALESCE(
                     NULLIF(TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)), ''),
                     sm.student_code
                 ) AS student_name
-             FROM school.student_enrollment e
-             JOIN school.student_master sm ON sm.student_id = e.student_id AND sm.org_id = e.org_id
+             FROM school.student_exam_marks m
+             JOIN school.academic_exam ex ON ex.exam_id = m.exam_id AND ex.org_id = m.org_id
+             JOIN school.student_master sm ON sm.student_id = m.student_id AND sm.org_id = m.org_id
              LEFT JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
-             WHERE e.org_id = $1::BIGINT
-               AND e.academic_set_id = $2::BIGINT
-               AND e.is_deleted = FALSE;`,
-            [Number(org_id), Number(resolvedSetId)]
+             WHERE m.org_id = $1::BIGINT
+               AND ex.academic_set_id = $2::BIGINT
+               AND ex.exam_name = $3::VARCHAR
+               AND ex.is_deleted = FALSE
+               AND m.is_deleted = FALSE
+               AND sm.is_deleted = FALSE
+               AND (COALESCE(ex.is_published, FALSE) = TRUE OR ex.status = 'PUBLISHED');`,
+            [Number(org_id), Number(resolvedSetId), String(resolvedExamName)]
         );
+
+        if (!studentRows || studentRows.length === 0) {
+            studentRows = await dbQueryRaw(
+                `SELECT DISTINCT
+                    e.student_id,
+                    COALESCE(
+                        NULLIF(TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)), ''),
+                        sm.student_code
+                    ) AS student_name
+                 FROM school.student_enrollment e
+                 JOIN school.student_master sm ON sm.student_id = e.student_id AND sm.org_id = e.org_id
+                 LEFT JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+                 WHERE e.org_id = $1::BIGINT
+                   AND e.academic_set_id = $2::BIGINT
+                   AND e.is_deleted = FALSE
+                   AND sm.is_deleted = FALSE;`,
+                [Number(org_id), Number(resolvedSetId)]
+            );
+        }
 
         let notifiedCount = 0;
         const notifiedKeys = new Set();
+        const refId = String(resolvedExamId || `${resolvedSetId}_${resolvedExamName}`);
 
         for (const stu of (studentRows || [])) {
             const studentId = Number(stu.student_id);
@@ -868,12 +844,29 @@ export async function notifyExamPublished(
 
             const parentIds = await findParentUserIdsForStudent(org_id, studentId, dbQueryRaw);
             const title = `Exam Results Published: ${resolvedExamName}`;
-            const message = `Exam results for ${resolvedExamName} have been published.`;
+            const message = `Exam results for ${stu.student_name} (${resolvedExamName}) have been published.`;
 
             for (const parentUserId of parentIds) {
                 const dedupeKey = `${parentUserId}_${studentId}`;
                 if (notifiedKeys.has(dedupeKey)) continue;
                 notifiedKeys.add(dedupeKey);
+
+                // Prevent duplicate notifications to the same parent for the same student & exam
+                const existingNotif = await dbQueryRaw(
+                    `SELECT 1
+                     FROM school.notification_master
+                     WHERE org_id = $1::BIGINT
+                       AND user_id = $2::BIGINT
+                       AND notification_type = 'EXAM_PUBLISHED'
+                       AND COALESCE(metadata->>'student_id', '') = $3::TEXT
+                       AND COALESCE(metadata->>'academic_set_id', '') = $4::TEXT
+                       AND COALESCE(metadata->>'exam_name', '') = $5::TEXT
+                     LIMIT 1;`,
+                    [Number(org_id), parentUserId, String(studentId), String(resolvedSetId), String(resolvedExamName)]
+                );
+                if (existingNotif && existingNotif.length > 0) {
+                    continue;
+                }
 
                 await storeNotification(
                     {
@@ -883,7 +876,7 @@ export async function notifyExamPublished(
                         title,
                         message,
                         notification_type: 'EXAM_PUBLISHED',
-                        reference_id: String(resolvedExamId || resolvedSetId),
+                        reference_id: refId,
                         created_by: teacher_id || 0,
                         metadata: {
                             exam_id: resolvedExamId ? Number(resolvedExamId) : null,
@@ -906,7 +899,7 @@ export async function notifyExamPublished(
                         title,
                         message,
                         notification_type: 'EXAM_PUBLISHED',
-                        reference_id: String(resolvedExamId || resolvedSetId),
+                        reference_id: refId,
                         data: {
                             exam_id: resolvedExamId ? String(resolvedExamId) : '',
                             exam_name: resolvedExamName,
@@ -948,6 +941,8 @@ export async function notifyReportCardPublished(
             `SELECT
                 rc.report_card_id,
                 rc.student_id,
+                rc.generated_at,
+                rc.created_at,
                 t.term_name,
                 COALESCE(
                     NULLIF(TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)), ''),
@@ -973,9 +968,25 @@ export async function notifyReportCardPublished(
             const resolvedTermName = rc.term_name || term_name || 'Term';
             const parentIds = await findParentUserIdsForStudent(org_id, studentId, dbQueryRaw);
             const title = `${resolvedTermName} Report Card Available`;
-            const message = `Your child's ${resolvedTermName} report card is now available.`;
+            const message = `${rc.student_name}'s ${resolvedTermName} report card is now available to view and download.`;
 
             for (const parentUserId of parentIds) {
+                // Prevent duplicate notifications unless the report card was regenerated since last notification
+                const existingNotif = await dbQueryRaw(
+                    `SELECT 1
+                     FROM school.notification_master
+                     WHERE org_id = $1::BIGINT
+                       AND user_id = $2::BIGINT
+                       AND notification_type = 'REPORT_CARD_PUBLISHED'
+                       AND reference_id = $3::VARCHAR
+                       AND created_on >= COALESCE($4::TIMESTAMPTZ, created_on)
+                     LIMIT 1;`,
+                    [Number(org_id), parentUserId, String(rc.report_card_id), rc.generated_at || rc.created_at || null]
+                );
+                if (existingNotif && existingNotif.length > 0) {
+                    continue;
+                }
+
                 await storeNotification(
                     {
                         org_id,
@@ -1030,6 +1041,313 @@ export async function notifyReportCardPublished(
         return { success: true, notifiedCount };
     } catch (err) {
         console.error('[notifyReportCardPublished] Exception:', err);
+        return { success: false, error: err.message };
+    }
+}
+
+// =============================================================================
+// SCENARIO 6: FEE PAYMENT COLLECTED CONFIRMATION NOTIFICATION
+// Identifies all linked parents for the student and sends payment confirmation.
+// =============================================================================
+export async function notifyFeePaymentCollected(
+    {
+        org_id,
+        payment_id,
+        receipt_no = '',
+        student_id,
+        student_name = '',
+        class_name = '',
+        section = '',
+        paid_amount = 0,
+        balance_amount = 0,
+        payment_date = null,
+        payment_mode = 'CASH',
+        particulars = '',
+        created_by = 0
+    },
+    dbExecute,
+    dbQueryRaw
+) {
+    if (!org_id || !student_id || !payment_id) {
+        return { success: false, message: 'Missing org_id, student_id, or payment_id' };
+    }
+
+    try {
+        const resolvedName = student_name || `Student #${student_id}`;
+        const classLabel = [class_name, section].filter(Boolean).join(' ').trim();
+        const paidFormatted = Number(paid_amount || 0).toFixed(2);
+        const balanceFormatted = Number(balance_amount || 0).toFixed(2);
+        const dateStr = payment_date ? String(payment_date).substring(0, 10) : new Date().toISOString().substring(0, 10);
+
+        const parentIds = await findParentUserIdsForStudent(org_id, Number(student_id), dbQueryRaw);
+        if (!parentIds || parentIds.length === 0) {
+            return { success: true, notifiedCount: 0 };
+        }
+
+        const title = `Fee Payment Confirmed: ${resolvedName}`;
+        const classPart = classLabel ? ` (${classLabel})` : '';
+        const receiptPart = receipt_no ? ` Receipt #${receipt_no}.` : '';
+        const modePart = payment_mode ? ` Mode: ${payment_mode}.` : '';
+        const balancePart = Number(balance_amount || 0) > 0 ? ` Remaining balance: INR ${balanceFormatted}.` : ' Full fee paid.';
+        const message = `Payment of INR ${paidFormatted} received for ${resolvedName}${classPart} on ${dateStr}.${receiptPart}${modePart}${balancePart}`;
+
+        let notifiedCount = 0;
+
+        for (const parentUserId of parentIds) {
+            const existingNotif = await dbQueryRaw(
+                `SELECT 1
+                 FROM school.notification_master
+                 WHERE org_id = $1::BIGINT
+                   AND user_id = $2::BIGINT
+                   AND notification_type = 'FEE_PAYMENT'
+                   AND reference_id = $3::VARCHAR
+                 LIMIT 1;`,
+                [Number(org_id), parentUserId, String(payment_id)]
+            );
+            if (existingNotif && existingNotif.length > 0) {
+                continue;
+            }
+
+            await storeNotification(
+                {
+                    org_id,
+                    user_id: parentUserId,
+                    role_type: 'PARENT',
+                    title,
+                    message,
+                    notification_type: 'FEE_PAYMENT',
+                    reference_id: String(payment_id),
+                    created_by: created_by || 0,
+                    metadata: {
+                        payment_id: Number(payment_id),
+                        receipt_no,
+                        student_id: Number(student_id),
+                        student_name: resolvedName,
+                        class_name,
+                        section,
+                        paid_amount: Number(paid_amount || 0),
+                        balance_amount: Number(balance_amount || 0),
+                        payment_date: dateStr,
+                        payment_mode,
+                        particulars,
+                        screen: 'ParentFees',
+                        type: 'fee'
+                    }
+                },
+                dbExecute
+            );
+
+            await sendPushNotification(
+                {
+                    org_id,
+                    user_id: parentUserId,
+                    role_type: 'PARENT',
+                    title,
+                    message,
+                    notification_type: 'FEE_PAYMENT',
+                    reference_id: String(payment_id),
+                    data: {
+                        payment_id: String(payment_id),
+                        receipt_no: String(receipt_no || ''),
+                        student_id: String(student_id),
+                        screen: 'ParentFees',
+                        notification_type: 'FEE_PAYMENT'
+                    }
+                },
+                dbExecute,
+                dbQueryRaw
+            );
+
+            notifiedCount++;
+        }
+
+        return { success: true, notifiedCount };
+    } catch (err) {
+        console.error('[notifyFeePaymentCollected] Exception:', err);
+        return { success: false, error: err.message };
+    }
+}
+
+// =============================================================================
+// SCENARIO 4: FEE PAYMENT REMINDER NOTIFICATION
+// Identifies all linked parents for targeted students (or class) and dispatches
+// both stored notification history and mobile push notifications.
+// =============================================================================
+export async function notifyFeeReminder(
+    {
+        org_id,
+        student_ids = [],
+        class_id = null,
+        academic_year_id = null,
+        due_date = null,
+        reminder_date = null,
+        title = null,
+        message = null,
+        created_by = 0
+    },
+    dbExecute,
+    dbQueryRaw
+) {
+    if (!org_id) return { success: false, message: 'Missing org_id' };
+
+    try {
+        // 1. Resolve target students with pending/unpaid fee context
+        let targetIds = Array.isArray(student_ids) ? student_ids.map(Number).filter((n) => n > 0) : [];
+
+        const studentQuery = `
+            WITH target_year AS (
+                SELECT academic_year_id, year_name
+                FROM school.academic_year
+                WHERE org_id = $1::BIGINT AND is_deleted = FALSE
+                  AND ($2::BIGINT IS NULL OR academic_year_id = $2::BIGINT)
+                ORDER BY (CASE WHEN is_active = TRUE OR UPPER(status) = 'ACTIVE' THEN 0 ELSE 1 END), start_date DESC
+                LIMIT 1
+            )
+            SELECT
+                sm.student_id,
+                COALESCE(
+                    NULLIF(TRIM(CONCAT_WS(' ', adm.student_first_name, NULLIF(adm.student_middle_name, ''), adm.student_last_name)), ''),
+                    sm.student_code
+                ) AS student_name,
+                cm.class_id,
+                COALESCE(cm.class_name, adm.admission_class, sm.class_id) AS class_name,
+                COALESCE(aset.section, sm.section_id, '') AS section_name,
+                ty.academic_year_id,
+                ty.year_name,
+                COALESCE(fs.total_fee, 0)::NUMERIC(12,2) AS total_fees,
+                COALESCE(pay.paid_amount, 0)::NUMERIC(12,2) AS paid_amount,
+                GREATEST(COALESCE(fs.total_fee, 0) - COALESCE(pay.paid_amount, 0), 0)::NUMERIC(12,2) AS balance_amount
+            FROM school.student_master sm
+            CROSS JOIN target_year ty
+            JOIN school.admission_application adm ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+            LEFT JOIN school.student_enrollment se
+              ON se.student_id = sm.student_id AND se.org_id = sm.org_id AND se.academic_year_id = ty.academic_year_id AND se.is_deleted = FALSE
+            LEFT JOIN school.academic_set aset
+              ON aset.academic_set_id = se.academic_set_id AND aset.org_id = sm.org_id AND aset.is_deleted = FALSE
+            LEFT JOIN school.class_master cm
+              ON cm.org_id = sm.org_id AND cm.is_deleted = FALSE
+              AND (
+                  (aset.class_id IS NOT NULL AND cm.class_id = aset.class_id)
+                  OR (aset.class_id IS NULL AND (cm.class_id::TEXT = sm.class_id::TEXT OR LOWER(TRIM(cm.class_name)) = LOWER(TRIM(sm.class_id::TEXT))))
+              )
+            LEFT JOIN school.fee_structure fs
+              ON fs.org_id = sm.org_id AND fs.academic_year_id = ty.academic_year_id AND fs.class_id = cm.class_id AND fs.is_deleted = FALSE AND fs.is_active = TRUE
+            LEFT JOIN (
+                SELECT org_id, student_id, academic_year_id, SUM(paid_amount) AS paid_amount
+                FROM school.student_fee_payment
+                WHERE org_id = $1::BIGINT AND is_deleted = FALSE AND payment_status = 'COMPLETED'
+                GROUP BY org_id, student_id, academic_year_id
+            ) pay ON pay.org_id = sm.org_id AND pay.student_id = sm.student_id AND pay.academic_year_id = ty.academic_year_id
+            WHERE sm.org_id = $1::BIGINT
+              AND sm.is_deleted = FALSE
+              AND sm.is_active = TRUE
+              AND LOWER(TRIM(COALESCE(sm.student_status, 'Active'))) = 'active'
+              AND (
+                  (CARDINALITY($3::BIGINT[]) > 0 AND sm.student_id = ANY($3::BIGINT[]))
+                  OR (CARDINALITY($3::BIGINT[]) = 0 AND ($4::BIGINT IS NULL OR cm.class_id = $4::BIGINT))
+              );
+        `;
+
+        const students = await dbQueryRaw(studentQuery, [
+            Number(org_id),
+            academic_year_id ? Number(academic_year_id) : null,
+            targetIds,
+            class_id ? Number(class_id) : null
+        ]);
+
+        if (!students || students.length === 0) {
+            return { success: true, notifiedStudentsCount: 0, notifiedParentsCount: 0 };
+        }
+
+        const dueStr = due_date ? String(due_date).substring(0, 10) : '';
+        let notifiedStudentsCount = 0;
+        let notifiedParentsCount = 0;
+
+        for (const st of students) {
+            const studentId = Number(st.student_id);
+            const balanceNum = Number(st.balance_amount || 0);
+            const totalNum = Number(st.total_fees || 0);
+
+            // Find all linked parents
+            const parentIds = await findParentUserIdsForStudent(org_id, studentId, dbQueryRaw);
+
+            const notifTitle = (title && String(title).trim()) || `Fee Payment Reminder: ${st.student_name}`;
+            const balancePart = totalNum > 0 ? ` Pending balance: INR ${balanceNum.toFixed(2)}.` : '';
+            const duePart = dueStr ? ` Due date: ${dueStr}.` : '';
+            const notifMessage = (message && String(message).trim())
+                ? `${String(message).trim()} (${st.student_name} - ${st.class_name}${balancePart}${duePart})`
+                : `Dear Parent, school fee reminder for ${st.student_name} (${st.class_name} ${st.section_name}).${balancePart}${duePart}`;
+
+            let studentHasParentNotif = false;
+
+            for (const parentUserId of parentIds) {
+                if (!parentUserId || isNaN(parentUserId) || parentUserId <= 0) continue;
+
+                await storeNotification(
+                    {
+                        org_id,
+                        user_id: parentUserId,
+                        role_type: 'PARENT',
+                        title: notifTitle,
+                        message: notifMessage,
+                        notification_type: 'FEE_REMINDER',
+                        reference_id: String(studentId),
+                        created_by: created_by || 0,
+                        metadata: {
+                            student_id: studentId,
+                            student_name: st.student_name,
+                            class_id: st.class_id,
+                            class_name: st.class_name,
+                            section_name: st.section_name,
+                            academic_year_id: st.academic_year_id,
+                            year_name: st.year_name,
+                            total_fees: totalNum,
+                            paid_amount: Number(st.paid_amount || 0),
+                            balance_amount: balanceNum,
+                            due_date: dueStr,
+                            reminder_date: reminder_date ? String(reminder_date).substring(0, 10) : null,
+                            screen: 'ParentFees',
+                            type: 'fee'
+                        }
+                    },
+                    dbExecute
+                );
+
+                await sendPushNotification(
+                    {
+                        org_id,
+                        user_id: parentUserId,
+                        role_type: 'PARENT',
+                        title: notifTitle,
+                        message: notifMessage,
+                        notification_type: 'FEE_REMINDER',
+                        reference_id: String(studentId),
+                        data: {
+                            student_id: String(studentId),
+                            screen: 'ParentFees',
+                            notification_type: 'FEE_REMINDER'
+                        }
+                    },
+                    dbExecute,
+                    dbQueryRaw
+                );
+
+                notifiedParentsCount++;
+                studentHasParentNotif = true;
+            }
+
+            if (studentHasParentNotif) {
+                notifiedStudentsCount++;
+            }
+        }
+
+        return {
+            success: true,
+            notifiedStudentsCount,
+            notifiedParentsCount
+        };
+    } catch (err) {
+        console.error('[notifyFeeReminder] Exception:', err);
         return { success: false, error: err.message };
     }
 }

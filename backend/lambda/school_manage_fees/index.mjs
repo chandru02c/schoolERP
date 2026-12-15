@@ -12,8 +12,14 @@
  */
 
 import { dbQuery, dbExecute, dbQueryRaw } from './db.mjs';
-import { validateOrg, extractOrgId, CORS_HEADERS } from './orgValidator.mjs';
-import { notifyFeeReminder } from './notificationService.mjs';
+import {
+    validateOrg,
+    extractOrgId,
+    extractParentContext,
+    validateParentStudentAccess,
+    CORS_HEADERS
+} from './orgValidator.mjs';
+import { notifyFeeReminder, notifyFeePaymentCollected } from './notificationService.mjs';
 
 function respond(statusCode, success, message, data = null, extra = {}, error = null) {
     return {
@@ -119,7 +125,24 @@ export const handler = async (event) => {
             const academicYearId = queryParams.academic_year_id || queryParams.academicYearId || null;
             const classId = queryParams.class_id || queryParams.classId || null;
             const studentId = pathParams.studentId || pathParams.id || queryParams.student_id || queryParams.studentId || null;
-            const parentId = queryParams.parent_id || queryParams.parentId || (action === 'GET_PARENT_STUDENT_FEES' ? userId : null);
+            const { isParent, parentId: authParentId } = extractParentContext(event, body);
+            const parentId = queryParams.parent_id || queryParams.parentId || authParentId || (action === 'GET_PARENT_STUDENT_FEES' ? userId : null);
+
+            if (isParent) {
+                const effectiveParentId = Number(authParentId || parentId || 0);
+                if (!effectiveParentId || effectiveParentId <= 0) {
+                    return respond(403, false, 'Unauthorized: Parent identity is required.');
+                }
+                if (studentId && Number(studentId) > 0) {
+                    const allowed = await validateParentStudentAccess(dbQueryRaw, orgId, effectiveParentId, Number(studentId));
+                    if (!allowed) {
+                        return respond(403, false, 'Unauthorized: Requested student is not assigned to this parent.', null, {}, { code: 'ERR_FORBIDDEN_STUDENT' });
+                    }
+                }
+                if (action === 'GET_STUDENT_FEES' && !studentId) {
+                    action = 'GET_PARENT_STUDENT_FEES';
+                }
+            }
 
             const result = await dbQuery(GET_FEES_SQL, [
                 action,
@@ -291,6 +314,33 @@ export const handler = async (event) => {
                     {},
                     { code: result?.error_code || 'ERR_OPERATION_FAILED' }
                 );
+            }
+
+            // Trigger Fee Payment Confirmation Push Notification to linked parents
+            if (action === 'COLLECT_FEE' && result?.data?.payment_id && result?.data?.student_id) {
+                try {
+                    await notifyFeePaymentCollected(
+                        {
+                            org_id: orgId,
+                            payment_id: result.data.payment_id,
+                            receipt_no: result.data.receipt_no,
+                            student_id: result.data.student_id,
+                            student_name: result.data.student_name,
+                            class_name: result.data.class_name,
+                            section: result.data.section,
+                            paid_amount: result.data.paid_amount,
+                            balance_amount: result.data.balance_amount,
+                            payment_date: result.data.payment_date,
+                            payment_mode: result.data.payment_mode,
+                            particulars: result.data.particulars,
+                            created_by: userId
+                        },
+                        dbExecute,
+                        dbQueryRaw
+                    );
+                } catch (notifErr) {
+                    console.warn('[school_manage_fees] Fee payment notification dispatch warning:', notifErr.message);
+                }
             }
 
             return respond(200, true, result.message, result.data || null);

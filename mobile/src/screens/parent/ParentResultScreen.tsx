@@ -34,6 +34,7 @@ import { useBackToHome } from '../../hooks/useBackToHome';
 interface SubjectMarkItem {
   subject_name: string;
   subject_type?: 'MAIN' | 'CO_SCHOLASTIC';
+  teacher_name?: string;
   max_marks: number;
   passing_marks: number;
   scored_marks: number;
@@ -43,7 +44,9 @@ interface SubjectMarkItem {
 }
 
 interface ExamResultGroup {
+  exam_id?: number;
   exam_name: string;
+  exam_type?: string;
   exam_date: string;
   term_id?: number;
   term_name?: string;
@@ -56,10 +59,20 @@ interface ExamResultGroup {
   subjects: SubjectMarkItem[];
 }
 
-export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const ParentResultScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Parent');
-  const { childrenList, selectedChild, setSelectedChild } = useUser();
+  const { childrenList, selectedChild, setSelectedChild, selectStudentById } = useUser();
   const { activeYear } = useAcademic();
+  const routeStudentId = route?.params?.student_id || route?.params?.studentId;
+  const routeExamId = route?.params?.exam_id;
+  const routeExamName = route?.params?.exam_name;
+
+  useEffect(() => {
+    if (routeStudentId) {
+      selectStudentById(routeStudentId);
+    }
+  }, [routeStudentId, selectStudentById]);
+
   const activeStudent = selectedChild || childrenList[0];
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -68,9 +81,13 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
   const [selectedTermFilter, setSelectedTermFilter] = useState<string>('ALL');
   const [expandedExam, setExpandedExam] = useState<string | null>(null);
 
+  const getExamKey = (ex: ExamResultGroup) => `${ex.term_id || 0}_${ex.exam_name}`;
+
   const fetchResults = useCallback(async () => {
     if (!activeStudent) {
+      setExams([]);
       setIsLoading(false);
+      setRefreshing(false);
       return;
     }
 
@@ -81,7 +98,11 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
       );
       if (Array.isArray(data?.exams) && data.exams.length > 0) {
         setExams(data.exams);
-        setExpandedExam(data.exams[0].exam_name);
+        const matchedExam =
+          (routeExamId && data.exams.find((ex: any) => Number(ex.exam_id) === Number(routeExamId))) ||
+          (routeExamName && data.exams.find((ex: any) => ex.exam_name === routeExamName)) ||
+          data.exams[0];
+        setExpandedExam(getExamKey(matchedExam));
       } else {
         setExams([]);
         setExpandedExam(null);
@@ -93,7 +114,7 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
       setIsLoading(false);
       setRefreshing(false);
     }
-  }, [activeStudent, activeYear?.academic_year_id]);
+  }, [activeStudent?.student_id, activeYear?.academic_year_id, routeExamId, routeExamName]);
 
   const termOptions = useMemo(() => {
     const names = new Set<string>();
@@ -109,6 +130,8 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
   }, [exams, selectedTermFilter]);
 
   useEffect(() => {
+    setSelectedTermFilter('ALL');
+    setExams([]);
     setIsLoading(true);
     fetchResults();
   }, [fetchResults]);
@@ -217,13 +240,14 @@ export const ParentResultScreen: React.FC<{ navigation: any }> = ({ navigation }
           </View>
         ) : (
           filteredExams.map((exam, idx) => {
-            const isExpanded = expandedExam === exam.exam_name;
+            const examKey = getExamKey(exam);
+            const isExpanded = expandedExam === examKey;
             return (
-              <View key={idx} style={styles.examCard}>
+              <View key={examKey || idx} style={styles.examCard}>
                 {/* Header Summary */}
                 <TouchableOpacity
                   style={styles.examHeader}
-                  onPress={() => setExpandedExam(isExpanded ? null : exam.exam_name)}
+                  onPress={() => setExpandedExam(isExpanded ? null : examKey)}
                   activeOpacity={0.8}
                 >
                   <View style={styles.examHeaderLeft}>

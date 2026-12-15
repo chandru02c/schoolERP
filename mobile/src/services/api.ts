@@ -85,14 +85,21 @@ api.interceptors.request.use(
         }
 
         // Role specific user identifiers
-        if (session?.teacher_id) {
+        const userType = String(session?.user_type || session?.role || '').toUpperCase();
+        if (userType === 'PARENT') {
+          const parentId = session?.parent_id || session?.user_id || session?.id;
+          config.headers['x-user-type'] = 'PARENT';
+          config.headers['user_type'] = 'PARENT';
+          if (parentId) {
+            config.headers['x-user-id'] = String(parentId);
+            config.headers['parent_id'] = String(parentId);
+          }
+        } else if (session?.teacher_id) {
           config.headers['x-user-id'] = String(session.teacher_id);
           config.headers['teacher_id'] = String(session.teacher_id);
         } else if (session?.student_id) {
           config.headers['x-user-id'] = String(session.student_id);
           config.headers['student_id'] = String(session.student_id);
-        } else if (session?.parent_id) {
-          config.headers['x-user-id'] = String(session.parent_id);
         } else if (session?.id) {
           config.headers['x-user-id'] = String(session.id);
         }

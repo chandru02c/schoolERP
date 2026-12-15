@@ -13,9 +13,9 @@ import { notificationService } from './src/services/notificationService';
 
 export default function App() {
   useEffect(() => {
-    // Initialize push notifications channel, permissions and listeners on launch
+    // Initialize push notification channel & permissions on launch;
+    // tap listeners with navigationRef are wired inside RootNavigator.
     notificationService.registerForPushNotifications();
-    notificationService.initNotificationListeners();
   }, []);
 
   return (

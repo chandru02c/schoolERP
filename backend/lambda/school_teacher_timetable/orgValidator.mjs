@@ -20,7 +20,7 @@ export const CORS_HEADERS = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, org_id, Org_Id, ORG_ID, x-org-id, x-user-id, X-User-Id, academic_year_id, Academic_Year_Id, user_type, Accept, Origin, X-Requested-With'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, org_id, Org_Id, ORG_ID, x-org-id, x-user-id, X-User-Id, x-user-type, X-User-Type, parent_id, Parent_Id, academic_year_id, Academic_Year_Id, user_type, Accept, Origin, X-Requested-With'
 };
 
 export function createStandardErrorResponse(statusCode, message) {
@@ -150,4 +150,134 @@ export async function validateTeacherClassAssignment(dbExecute, orgId, academicY
     `;
     const rows = await dbExecute(query, [orgId, academicYearId, teacherId, rawClassStr, cleanNumeric]);
     return rows && rows.length > 0 ? rows[0] : null;
+}
+
+/**
+ * Extracts parent authentication context if request originates from a Parent user.
+ */
+export function extractParentContext(event, body = {}) {
+    const headers = event.headers || {};
+    const queryParams = event.queryStringParameters || {};
+
+    const rawUserType = String(
+        headers['x-user-type'] ||
+        headers['X-User-Type'] ||
+        headers['user_type'] ||
+        headers['user-type'] ||
+        queryParams.user_type ||
+        queryParams.userType ||
+        queryParams.role ||
+        body.user_type ||
+        ''
+    ).trim().toUpperCase();
+
+    const explicitParentId = Number(
+        headers['parent_id'] ||
+        headers['Parent_Id'] ||
+        queryParams.parent_id ||
+        queryParams.parentId ||
+        body.parent_id ||
+        0
+    );
+
+    const rawUserId = Number(
+        explicitParentId ||
+        headers['x-user-id'] ||
+        headers['X-User-Id'] ||
+        queryParams.user_id ||
+        queryParams.userId ||
+        body.user_id ||
+        event.requestContext?.authorizer?.claims?.['custom:user_id'] ||
+        0
+    );
+
+    const isParent = rawUserType === 'PARENT' || (!rawUserType && explicitParentId > 0);
+    return {
+        isParent,
+        parentId: !Number.isNaN(rawUserId) && rawUserId > 0 ? rawUserId : 0
+    };
+}
+
+/**
+ * Validates that the requested student_id is assigned to the authenticated parent within org_id.
+ */
+export async function validateParentStudentAccess(dbExecute, orgId, parentId, studentId) {
+    const cleanOrg = Number(orgId);
+    const cleanParent = Number(parentId);
+    const cleanStudent = Number(studentId);
+
+    if (!cleanOrg || cleanOrg <= 0 || !cleanParent || cleanParent <= 0 || !cleanStudent || cleanStudent <= 0) {
+        return false;
+    }
+
+    const query = `
+        SELECT 1
+        FROM school.student_master sm
+        LEFT JOIN school.admission_application adm
+          ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+        WHERE sm.org_id = $1::BIGINT
+          AND sm.student_id = $3::BIGINT
+          AND sm.is_deleted = FALSE
+          AND (
+              EXISTS (
+                  SELECT 1
+                  FROM school.mobile_user_credentials muc
+                  WHERE muc.org_id = $1::BIGINT
+                    AND muc.id = $2::BIGINT
+                    AND muc.user_type = 'PARENT'
+                    AND muc.status = 'ACTIVE'
+                    AND (
+                        muc.mapped_student_ids @> jsonb_build_array($3::BIGINT)
+                        OR muc.mapped_student_ids @> jsonb_build_array($3::TEXT)
+                        OR muc.mapped_student_ids @> jsonb_build_array($3::INT)
+                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $3::BIGINT))
+                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $3::BIGINT))
+                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $3::TEXT))
+                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $3::TEXT))
+                        OR (
+                            adm.id IS NOT NULL AND (
+                                (muc.phone_number IS NOT NULL AND muc.phone_number <> '' AND (
+                                    muc.phone_number = adm.father_mobile
+                                    OR muc.phone_number = adm.mother_mobile
+                                    OR muc.phone_number = adm.guardian_mobile
+                                    OR muc.phone_number = adm.primary_contact_number
+                                ))
+                                OR (muc.email IS NOT NULL AND muc.email <> '' AND (
+                                    LOWER(muc.email) = LOWER(adm.father_email)
+                                    OR LOWER(muc.email) = LOWER(adm.mother_email)
+                                    OR LOWER(muc.email) = LOWER(adm.guardian_email)
+                                ))
+                            )
+                        )
+                    )
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM school.parent_student_mapping psm
+                  JOIN school.mobile_parent_auth mpa
+                    ON mpa.id = psm.parent_id AND mpa.org_id = psm.org_id
+                  JOIN school.mobile_user_credentials muc
+                    ON muc.org_id = psm.org_id
+                   AND muc.user_type = 'PARENT'
+                   AND muc.status = 'ACTIVE'
+                   AND (
+                       LOWER(COALESCE(muc.email, '')) = LOWER(COALESCE(mpa.email, '__none__'))
+                       OR (COALESCE(muc.phone_number, '') <> '' AND muc.phone_number = mpa.phone)
+                   )
+                  WHERE psm.org_id = $1::BIGINT
+                    AND psm.student_id = $3::BIGINT
+                    AND muc.id = $2::BIGINT
+                    AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
+              )
+          )
+        LIMIT 1;
+    `;
+
+    try {
+        const rows = await dbExecute(query, [cleanOrg, cleanParent, cleanStudent]);
+        return Array.isArray(rows) && rows.length > 0;
+    } catch (err) {
+        console.error('[validateParentStudentAccess] Error:', err.message);
+        return false;
+    }
 }

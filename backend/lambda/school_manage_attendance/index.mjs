@@ -124,47 +124,100 @@ export const handler = async (event) => {
         body.academic_year_id = activeYear.academic_year_id;
     }
 
+    const attendanceDate = body.attendance_date || body.date || new Date().toISOString().substring(0, 10);
+    const itemsList = Array.isArray(body.exceptions)
+        ? body.exceptions
+        : (Array.isArray(body.attendance)
+            ? body.attendance
+            : (Array.isArray(body.students) ? body.students : []));
+
+    // Snapshot existing absence status before save to avoid duplicate alerts when re-saving unchanged absences
+    const prevAbsentMap = new Map();
+    if (action === 'SAVE_ATTENDANCE' || action === 'MARK_ATTENDANCE') {
+        try {
+            const candidateIds = itemsList
+                .map((item) => Number(item.student_id || item.id || item.studentId))
+                .filter((id) => !Number.isNaN(id) && id > 0);
+            if (candidateIds.length > 0) {
+                const prevRows = await dbQueryRaw(
+                    `SELECT ad.student_id, ad.morning_status, ad.afternoon_status, ad.status_id
+                     FROM school.attendance_details ad
+                     JOIN school.attendance_header ah ON ah.id = ad.attendance_header_id AND ah.org_id = ad.org_id
+                     WHERE ad.org_id = $1::BIGINT
+                       AND ah.attendance_date = $2::DATE
+                       AND ad.student_id = ANY($3::BIGINT[])
+                       AND ad.is_deleted = FALSE
+                       AND ah.is_deleted = FALSE;`,
+                    [orgId, String(attendanceDate).substring(0, 10), candidateIds]
+                );
+                for (const r of (prevRows || [])) {
+                    const sid = Number(r.student_id);
+                    const mAbs = r.morning_status === 'ABSENT' || (r.morning_status == null && Number(r.status_id) === 2);
+                    const aAbs = r.afternoon_status === 'ABSENT' || (r.afternoon_status == null && Number(r.status_id) === 2);
+                    prevAbsentMap.set(sid, { morningAbsent: Boolean(mAbs), afternoonAbsent: Boolean(aAbs) });
+                }
+            }
+        } catch (snapErr) {
+            console.warn('[school_manage_attendance] Previous attendance snapshot warning:', snapErr.message);
+        }
+    }
+
     try {
         const result = await dbExecute(MANAGE_ATTENDANCE_SQL, [action, orgId, JSON.stringify(body), userId], orgId);
         const isSuccess = result?.success !== false;
 
-        // Automatically trigger push notification to linked parents for absent students
+        // Trigger push notification to linked parents only when a student is newly marked absent
         if ((action === 'SAVE_ATTENDANCE' || action === 'MARK_ATTENDANCE') && isSuccess) {
             try {
-                // Support exceptions, attendance, and students list formats
-                const itemsList = Array.isArray(body.exceptions)
-                    ? body.exceptions
-                    : (Array.isArray(body.attendance)
-                        ? body.attendance
-                        : (Array.isArray(body.students) ? body.students : []));
+                const saveSession = String(body.session || body.session_name || 'BOTH').toUpperCase();
 
-                const absentItems = itemsList.filter((item) => {
+                for (const item of itemsList) {
+                    const studentId = Number(item.student_id || item.id || item.studentId);
+                    if (!studentId || Number.isNaN(studentId) || studentId <= 0) continue;
+
                     const m = String(item.morning_status || item.morning_status_code || item.status_code || item.status || '').toUpperCase();
                     const a = String(item.afternoon_status || item.afternoon_status_code || item.status_code || item.status || '').toUpperCase();
-                    return m === 'ABSENT' || a === 'ABSENT';
-                });
+                    const prev = prevAbsentMap.get(studentId) || { morningAbsent: false, afternoonAbsent: false };
 
-                const attendanceDate = body.attendance_date || body.date || new Date().toISOString().substring(0, 10);
+                    const nowMorningAbsent = m === 'ABSENT';
+                    const nowAfternoonAbsent = a === 'ABSENT';
 
-                for (const item of absentItems) {
-                    const studentId = Number(item.student_id || item.id || item.studentId);
-                    if (studentId && !isNaN(studentId) && studentId > 0) {
-                        const m = String(item.morning_status || item.morning_status_code || item.status_code || item.status || '').toUpperCase();
-                        const a = String(item.afternoon_status || item.afternoon_status_code || item.status_code || item.status || '').toUpperCase();
-                        const session = item.session || body.session || ((m === 'ABSENT' && a === 'ABSENT') ? 'BOTH' : (m === 'ABSENT' ? 'MORNING' : 'AFTERNOON'));
-
-                        await notifyStudentAbsent(
-                            {
-                                org_id: orgId,
-                                student_id: studentId,
-                                attendance_date: attendanceDate,
-                                session,
-                                teacher_id: body.teacher_id || userId
-                            },
-                            dbExecute,
-                            dbQueryRaw
-                        );
+                    let notifySession = null;
+                    if (saveSession === 'MORNING') {
+                        if (nowMorningAbsent && !prev.morningAbsent) {
+                            notifySession = 'MORNING';
+                        }
+                    } else if (saveSession === 'AFTERNOON') {
+                        if (nowAfternoonAbsent && !prev.afternoonAbsent) {
+                            notifySession = 'AFTERNOON';
+                        }
+                    } else {
+                        const newlyMorning = nowMorningAbsent && !prev.morningAbsent;
+                        const newlyAfternoon = nowAfternoonAbsent && !prev.afternoonAbsent;
+                        if (newlyMorning && newlyAfternoon) {
+                            notifySession = 'BOTH';
+                        } else if (newlyMorning) {
+                            notifySession = 'MORNING';
+                        } else if (newlyAfternoon) {
+                            notifySession = 'AFTERNOON';
+                        }
                     }
+
+                    if (!notifySession) {
+                        continue;
+                    }
+
+                    await notifyStudentAbsent(
+                        {
+                            org_id: orgId,
+                            student_id: studentId,
+                            attendance_date: attendanceDate,
+                            session: item.session || notifySession,
+                            teacher_id: body.teacher_id || userId
+                        },
+                        dbExecute,
+                        dbQueryRaw
+                    );
                 }
             } catch (notifErr) {
                 console.warn('[school_manage_attendance] Absent notification dispatch warning:', notifErr.message);

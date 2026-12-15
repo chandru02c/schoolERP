@@ -735,10 +735,14 @@ BEGIN
                 'exam_date', ex.exam_date,
                 'academic_year_id', ex.academic_year_id,
                 'year_name', ay.year_name,
+                'academic_set_id', ex.academic_set_id,
+                'class_name', COALESCE(cm.class_name, 'Class ' || s.class_id),
+                'section', s.section,
                 'term_id', ex.term_id,
                 'term_name', COALESCE(t.term_name, 'General'),
                 'subject_name', ex.subject_name,
                 'subject_type', COALESCE(ex.subject_type, 'MAIN'),
+                'teacher_name', COALESCE(td.full_name, TRIM(CONCAT(COALESCE(td.first_name, ''), ' ', COALESCE(td.last_name, '')))),
                 'enable_grading', COALESCE(ex.enable_grading, FALSE),
                 'grading_scale', ex.grading_scale,
                 'is_published', TRUE,
@@ -755,6 +759,9 @@ BEGIN
         INTO v_data
         FROM school.student_exam_marks m
         JOIN school.academic_exam ex ON m.exam_id = ex.exam_id AND m.org_id = ex.org_id
+        LEFT JOIN school.academic_set s ON ex.academic_set_id = s.academic_set_id AND ex.org_id = s.org_id
+        LEFT JOIN school.class_master cm ON s.class_id = cm.class_id AND s.org_id = cm.org_id
+        LEFT JOIN school.teacher_details td ON ex.teacher_id = td.teacher_id AND ex.org_id = td.org_id
         LEFT JOIN school.academic_term t ON ex.term_id = t.term_id AND ex.org_id = t.org_id AND t.is_deleted = FALSE
         LEFT JOIN school.academic_year ay ON ex.academic_year_id = ay.academic_year_id AND ex.org_id = ay.org_id
         WHERE m.student_id = p_student_id
@@ -1051,20 +1058,45 @@ BEGIN
         WHERE se.student_id = p_student_id
           AND se.org_id = p_org_id
           AND se.is_deleted = FALSE
-          AND se.status = 'ACTIVE'
+          AND UPPER(COALESCE(se.status, 'ENROLLED')) IN ('ACTIVE', 'ENROLLED')
           AND (v_target_year_id IS NULL OR se.academic_year_id = v_target_year_id)
-        ORDER BY se.enrollment_date DESC
+        ORDER BY se.academic_year_id DESC, se.enrollment_date DESC, se.enrollment_id DESC
         LIMIT 1;
 
         -- Fallback: if student is not found in student_enrollment, look up class_id and section_id from student_master
         IF p_academic_set_id IS NULL THEN
             SELECT aset.academic_set_id INTO p_academic_set_id
             FROM school.student_master sm
-            JOIN school.academic_set aset ON (aset.class_id::text = sm.class_id::text OR aset.class_id::text = (REGEXP_MATCH(sm.class_id, '[0-9]+'))[1])
-              AND (aset.section = sm.section_id OR sm.section_id IS NULL OR sm.section_id = '')
-              AND aset.org_id = sm.org_id AND aset.is_deleted = FALSE
+            LEFT JOIN school.class_master cm
+              ON cm.org_id = sm.org_id
+             AND cm.is_deleted = FALSE
+             AND (
+                 cm.class_id::TEXT = sm.class_id::TEXT
+                 OR LOWER(TRIM(cm.class_name)) = LOWER(TRIM(COALESCE(sm.class_id::TEXT, '')))
+                 OR cm.class_id::TEXT = (REGEXP_MATCH(COALESCE(sm.class_id::TEXT, ''), '[0-9]+'))[1]
+             )
+            JOIN school.academic_set aset
+              ON aset.org_id = sm.org_id
+             AND aset.is_deleted = FALSE
+             AND (v_target_year_id IS NULL OR aset.academic_year_id = v_target_year_id)
+             AND (
+                 aset.class_id = cm.class_id
+                 OR aset.class_id::TEXT = sm.class_id::TEXT
+                 OR aset.class_id::TEXT = (REGEXP_MATCH(COALESCE(sm.class_id::TEXT, ''), '[0-9]+'))[1]
+             )
+             AND (
+                 sm.section_id IS NULL
+                 OR TRIM(sm.section_id) = ''
+                 OR LOWER(TRIM(aset.section)) = LOWER(TRIM(sm.section_id))
+                 OR EXISTS (
+                     SELECT 1 FROM school.class_section cs
+                     WHERE cs.class_section_id::TEXT = sm.section_id::TEXT
+                       AND cs.org_id = sm.org_id
+                       AND LOWER(TRIM(cs.section_name)) = LOWER(TRIM(aset.section))
+                 )
+             )
             WHERE sm.student_id = p_student_id AND sm.org_id = p_org_id AND sm.is_deleted = FALSE
-            ORDER BY aset.academic_set_id DESC
+            ORDER BY aset.academic_year_id DESC, aset.academic_set_id DESC
             LIMIT 1;
         END IF;
 
@@ -1087,7 +1119,7 @@ BEGIN
             'student_id', p_student_id,
             'timetable_id', tm.timetable_id,
             'org_id', tm.org_id,
-            'academic_year_id', tm.academic_year_id,
+            'academic_year_id', COALESCE(tm.academic_year_id, s.academic_year_id),
             'year_name', ay.year_name,
             'academic_set_id', s.academic_set_id,
             'set_name', CONCAT(COALESCE(cm.class_name, 'Class ' || s.class_id), ' - ', s.section),
@@ -1117,6 +1149,7 @@ BEGIN
                 FROM school.timetable_detail td
                 LEFT JOIN school.teacher_details t ON td.teacher_id = t.teacher_id AND td.org_id = t.org_id
                 WHERE td.timetable_id = tm.timetable_id
+                  AND td.is_deleted = FALSE
                   AND td.day_of_week = TRIM(TO_CHAR(CURRENT_DATE, 'Day'))
             ), '[]'::jsonb),
             'weekly_schedule', COALESCE((
@@ -1149,11 +1182,17 @@ BEGIN
                 FROM school.timetable_detail td
                 LEFT JOIN school.teacher_details t ON td.teacher_id = t.teacher_id AND td.org_id = t.org_id
                 WHERE td.timetable_id = tm.timetable_id
+                  AND td.is_deleted = FALSE
             ), '[]'::jsonb)
         )
         INTO v_data
         FROM school.academic_set s
-        LEFT JOIN school.timetable_master tm ON s.academic_set_id = tm.academic_set_id AND s.org_id = tm.org_id AND tm.is_active = TRUE
+        LEFT JOIN school.timetable_master tm
+          ON s.academic_set_id = tm.academic_set_id
+         AND s.org_id = tm.org_id
+         AND tm.is_active = TRUE
+         AND tm.is_deleted = FALSE
+         AND (v_target_year_id IS NULL OR tm.academic_year_id = v_target_year_id)
         LEFT JOIN school.class_master cm ON s.class_id = cm.class_id AND s.org_id = cm.org_id
         LEFT JOIN school.academic_year ay ON s.academic_year_id = ay.academic_year_id AND s.org_id = ay.org_id
         WHERE s.academic_set_id = p_academic_set_id

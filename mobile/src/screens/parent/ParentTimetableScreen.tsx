@@ -11,6 +11,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   StyleSheet,
   View,
@@ -23,6 +24,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useUser, StudentChild } from '../../context/UserContext';
+import { useAcademic } from '../../context/AcademicContext';
 import { timetableService, TimetablePeriod, WeeklyTimetable } from '../../services/timetableService';
 import { colors } from '../../theme';
 import { OrganizationHeader } from '../../components/OrganizationHeader';
@@ -30,9 +32,10 @@ import { useBackToHome } from '../../hooks/useBackToHome';
 
 const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-export const ParentTimetableScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const ParentTimetableScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Parent');
-  const { childrenList, selectedChild, setSelectedChild } = useUser();
+  const { childrenList, selectedChild, setSelectedChild, selectStudentById } = useUser();
+  const { activeYear } = useAcademic();
   const activeStudent = selectedChild || childrenList[0];
 
   const [activeDay, setActiveDay] = useState<string>(() => {
@@ -46,9 +49,19 @@ export const ParentTimetableScreen: React.FC<{ navigation: any }> = ({ navigatio
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
+  const routeStudentId = route?.params?.student_id || route?.params?.studentId;
+
+  useEffect(() => {
+    if (routeStudentId) {
+      selectStudentById(routeStudentId);
+    }
+  }, [routeStudentId, selectStudentById]);
+
   const fetchTimetable = useCallback(async () => {
     if (!activeStudent) {
+      setWeeklyTimetable({});
       setIsLoading(false);
+      setRefreshing(false);
       return;
     }
 
@@ -58,6 +71,7 @@ export const ParentTimetableScreen: React.FC<{ navigation: any }> = ({ navigatio
         class_id: activeStudent.class_id,
         section: activeStudent.section,
         academic_set_id: activeStudent.academic_set_id,
+        academic_year_id: activeYear?.academic_year_id,
       });
       setWeeklyTimetable(data.weeklyTimetable || {});
       if (data.today && DAYS_OF_WEEK.includes(data.today)) {
@@ -65,16 +79,30 @@ export const ParentTimetableScreen: React.FC<{ navigation: any }> = ({ navigatio
       }
     } catch (err) {
       console.warn('[ParentTimetableScreen] Error loading timetable:', err);
+      setWeeklyTimetable({});
     } finally {
       setIsLoading(false);
       setRefreshing(false);
     }
-  }, [activeStudent]);
+  }, [
+    activeStudent?.student_id,
+    activeStudent?.class_id,
+    activeStudent?.section,
+    activeStudent?.academic_set_id,
+    activeYear?.academic_year_id,
+  ]);
 
   useEffect(() => {
+    setWeeklyTimetable({});
     setIsLoading(true);
     fetchTimetable();
   }, [fetchTimetable]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchTimetable();
+    }, [fetchTimetable])
+  );
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
@@ -116,7 +144,8 @@ export const ParentTimetableScreen: React.FC<{ navigation: any }> = ({ navigatio
   return (
     <View style={styles.container}>
       <OrganizationHeader
-        showBack={false}
+        showBack={navigation.canGoBack?.() ?? false}
+        onBack={goHome}
         onProfilePress={() => navigation.navigate('ParentProfileTab')}
       />
 

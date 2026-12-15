@@ -19,8 +19,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { useUser } from '../../context/UserContext';
+import { useAcademic } from '../../context/AcademicContext';
 import { useBackToHome } from '../../hooks/useBackToHome';
 import { colors } from '../../theme';
 import { feesService, ParentFeePaymentItem, ParentStudentFeeData } from '../../services/feesService';
@@ -73,9 +75,11 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
   const orgFallback = user
     ? { org_id: Number(user.org_id || 0) || undefined, organization_name: user.organization_name || user.org_name }
     : undefined;
-  const { selectedChild, childrenList, setSelectedChild } = useUser();
+  const { selectedChild, childrenList, setSelectedChild, selectStudentById } = useUser();
+  const { activeYear } = useAcademic();
 
   const routeStudentId = route?.params?.studentId || route?.params?.student_id;
+  const routePaymentId = route?.params?.payment_id;
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,10 +92,19 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
   const [previewSlip, setPreviewSlip] = useState<{ url: string; title: string } | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<ParentFeePaymentItem | null>(null);
 
+  useEffect(() => {
+    if (routeStudentId) {
+      selectStudentById(routeStudentId);
+      setActiveStudentId(Number(routeStudentId));
+    }
+  }, [routeStudentId, selectStudentById]);
+
   const loadFees = useCallback(async () => {
     try {
       setErrorMsg(null);
-      const res = await feesService.getParentStudentFees();
+      const res = await feesService.getParentStudentFees({
+        academicYearId: activeYear?.academic_year_id ? Number(activeYear.academic_year_id) : undefined,
+      });
       setStudentFeeList(res.students || []);
       if (res.year_name) setYearName(res.year_name);
 
@@ -101,19 +114,30 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
           : selectedChild?.student_id
           ? Number(selectedChild.student_id)
           : null;
-        const found = res.students.find((s) => Number(s.student_id) === targetId);
-        setActiveStudentId(found ? found.student_id : res.students[0].student_id);
+        const found = res.students.find((s) => Number(s.student_id) === targetId) || res.students[0];
+        setActiveStudentId(found.student_id);
+
+        if (routePaymentId) {
+          const matchedPay = (found.payment_history || []).find(
+            (p) => Number(p.payment_id) === Number(routePaymentId)
+          );
+          if (matchedPay) {
+            setSelectedReceipt(matchedPay);
+          }
+        }
       }
     } catch (err: any) {
       setErrorMsg(err?.response?.data?.message || err?.message || 'Unable to load fees details.');
     } finally {
       setLoading(false);
     }
-  }, [routeStudentId, selectedChild?.student_id]);
+  }, [routeStudentId, routePaymentId, selectedChild?.student_id, activeYear?.academic_year_id]);
 
-  useEffect(() => {
-    loadFees();
-  }, [loadFees]);
+  useFocusEffect(
+    useCallback(() => {
+      loadFees();
+    }, [loadFees])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);

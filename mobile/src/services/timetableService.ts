@@ -156,6 +156,7 @@ export const timetableService = {
     class_id?: number | string;
     section?: string;
     academic_set_id?: number | string;
+    academic_year_id?: number | string;
   }): Promise<{
     today: string;
     todaySchedule: TimetablePeriod[];
@@ -171,18 +172,19 @@ export const timetableService = {
             action: 'GET_STUDENT_TIMETABLE',
             org_id: orgId,
             student_id: String(params.student_id),
+            ...(params.academic_year_id ? { academic_year_id: String(params.academic_year_id) } : {}),
           },
           headers: { org_id: String(orgId) },
         });
 
         const resData = response.data?.data;
-        if (resData && resData.weekly_schedule && Array.isArray(resData.weekly_schedule) && resData.weekly_schedule.length > 0) {
+        if (response.data?.success && resData) {
           const weekly: WeeklyTimetable = {};
           ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].forEach((d) => {
             weekly[d as keyof WeeklyTimetable] = [];
           });
 
-          resData.weekly_schedule.forEach((p: any) => {
+          (Array.isArray(resData.weekly_schedule) ? resData.weekly_schedule : []).forEach((p: any) => {
             const dayKey = p.day_of_week as keyof WeeklyTimetable;
             if (!weekly[dayKey]) weekly[dayKey] = [];
             weekly[dayKey]!.push({
@@ -196,15 +198,15 @@ export const timetableService = {
               section: resData.section,
               teacherName: p.teacher_name,
               faculty: p.teacher_name,
-              room: p.room_number || resData.room_number || 'Room 101',
-              room_number: p.room_number || resData.room_number || 'Room 101',
+              room: p.room_number || resData.room_number || 'Classroom',
+              room_number: p.room_number || resData.room_number || 'Classroom',
               time: p.start_time && p.end_time ? `${p.start_time} - ${p.end_time}` : `Period ${p.period_number}`,
               color: p.color,
               day: p.day_of_week,
             });
           });
 
-          const todaySchedule: TimetablePeriod[] = (resData.today_schedule || []).map((p: any) => ({
+          const todaySchedule: TimetablePeriod[] = (Array.isArray(resData.today_schedule) ? resData.today_schedule : []).map((p: any) => ({
             id: `today-${p.period_id}`,
             periodNumber: p.period_number,
             subject: p.subject_name,
@@ -215,8 +217,8 @@ export const timetableService = {
             section: resData.section,
             teacherName: p.teacher_name,
             faculty: p.teacher_name,
-            room: p.room_number || resData.room_number || 'Room 101',
-            room_number: p.room_number || resData.room_number || 'Room 101',
+            room: p.room_number || resData.room_number || 'Classroom',
+            room_number: p.room_number || resData.room_number || 'Classroom',
             time: p.start_time && p.end_time ? `${p.start_time} - ${p.end_time}` : `Period ${p.period_number}`,
             color: p.color,
             day: p.day_of_week,
@@ -241,6 +243,7 @@ export const timetableService = {
     if (params.class_id) queryParams.class_id = params.class_id;
     if (params.academic_set_id) queryParams.academic_set_id = params.academic_set_id;
     if (params.student_id) queryParams.student_id = params.student_id;
+    if (params.academic_year_id) queryParams.academic_year_id = params.academic_year_id;
 
     try {
       const response = await api.get('/mobile-user/teacher-timetable', {

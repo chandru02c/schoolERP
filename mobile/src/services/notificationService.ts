@@ -191,9 +191,12 @@ export const notificationService = {
 
       const savedOrgId = await storage.getItem<string>('@school_erp_org_id');
       const orgId = Number(user.org_id || savedOrgId || APP_CONFIG.defaultOrgId || 1001);
-      const rawUserId = user.teacher_id || user.id || user.user_id || user.parent_id;
-      const userId = Number(rawUserId || 0);
       const roleType = String(user.user_type || user.role || 'PARENT').toUpperCase();
+      const rawUserId =
+        roleType === 'PARENT'
+          ? user.parent_id || user.user_id || user.id
+          : user.teacher_id || user.id || user.user_id;
+      const userId = Number(rawUserId || 0);
 
       if (!userId || userId <= 0) {
         console.warn('[NotificationService] Invalid userId for token registration:', { rawUserId, user });
@@ -246,37 +249,61 @@ export const notificationService = {
    * - Foreground reception
    * - Notification interaction / tap
    */
-  initNotificationListeners(navigationRef?: any): void {
+  initNotificationListeners(
+    navigationRef?: any,
+    handlers?: {
+      onReceive?: () => void;
+      onTap?: (data: Record<string, any>) => void;
+    }
+  ): () => void {
+    const subs: Array<{ remove: () => void }> = [];
     try {
       // 1. Listen for token refreshes
-      Notifications.addPushTokenListener((tokenData) => {
-        if (tokenData?.data) {
-          console.log('[NotificationService] Push token refreshed by OS:', tokenData.data);
-          storage.setItem(STORAGE_KEY_TOKEN, tokenData.data);
-          this.registerDeviceTokenWithBackend();
-        }
-      });
+      subs.push(
+        Notifications.addPushTokenListener((tokenData) => {
+          if (tokenData?.data) {
+            console.log('[NotificationService] Push token refreshed by OS:', tokenData.data);
+            storage.setItem(STORAGE_KEY_TOKEN, tokenData.data);
+            this.registerDeviceTokenWithBackend();
+          }
+        })
+      );
 
       // 2. Foreground notification listener
-      Notifications.addNotificationReceivedListener((notification) => {
-        console.log('[NotificationService] Foreground notification received:', notification.request.content?.title);
-      });
+      subs.push(
+        Notifications.addNotificationReceivedListener((notification) => {
+          console.log('[NotificationService] Foreground notification received:', notification.request.content?.title);
+          handlers?.onReceive?.();
+        })
+      );
 
       // 3. User interaction listener (tapping on notification)
-      Notifications.addNotificationResponseReceivedListener((response) => {
-        try {
-          const data = response.notification.request.content.data;
-          console.log('[NotificationService] Notification tapped, payload:', data);
-          if (navigationRef && data?.screen) {
-            navigationRef.navigate(data.screen, data);
+      subs.push(
+        Notifications.addNotificationResponseReceivedListener((response) => {
+          try {
+            const data = (response.notification.request.content.data || {}) as Record<string, any>;
+            console.log('[NotificationService] Notification tapped, payload:', data);
+            if (handlers?.onTap) {
+              handlers.onTap(data);
+            } else if (navigationRef?.isReady?.() && data?.screen) {
+              navigationRef.navigate(data.screen, data);
+            }
+          } catch (navErr) {
+            console.warn('[NotificationService] Tap navigation error:', navErr);
           }
-        } catch (navErr) {
-          console.warn('[NotificationService] Tap navigation error:', navErr);
-        }
-      });
+        })
+      );
     } catch (listenerErr: any) {
       console.warn('[NotificationService] Listener initialization error:', listenerErr?.message);
     }
+
+    return () => {
+      subs.forEach((s) => {
+        try {
+          s.remove();
+        } catch {}
+      });
+    };
   },
 
   /**
@@ -355,7 +382,10 @@ export const notificationService = {
   async getNotifications(options: { since_timestamp?: string | null; limit?: number } = {}): Promise<NotificationListResponse> {
     const session = await storage.getUserSession<any>();
     const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const userId = session?.id || session?.user_id || session?.teacher_id || 1;
+    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
+    const userId = isParent
+      ? session?.parent_id || session?.user_id || session?.id || 1
+      : session?.teacher_id || session?.id || session?.user_id || 1;
     const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${userId}`;
 
     try {
@@ -418,7 +448,10 @@ export const notificationService = {
   async markAsRead(notificationId: string | number): Promise<void> {
     const session = await storage.getUserSession<any>();
     const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const userId = session?.id || session?.user_id || session?.teacher_id || 1;
+    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
+    const userId = isParent
+      ? session?.parent_id || session?.user_id || session?.id || 1
+      : session?.teacher_id || session?.id || session?.user_id || 1;
 
     try {
       await api.post(
@@ -453,7 +486,10 @@ export const notificationService = {
   async markAllAsRead(): Promise<void> {
     const session = await storage.getUserSession<any>();
     const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const userId = session?.id || session?.user_id || session?.teacher_id || 1;
+    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
+    const userId = isParent
+      ? session?.parent_id || session?.user_id || session?.id || 1
+      : session?.teacher_id || session?.id || session?.user_id || 1;
 
     try {
       await api.post(
@@ -524,7 +560,60 @@ export const notificationService = {
       return isTeacher ? null : 'ParentFees';
     }
 
+    if (notifType.includes('TIMETABLE')) {
+      return isTeacher ? 'TeacherTimetable' : 'ParentTimetable';
+    }
+
     return null;
+  },
+
+  /**
+   * Resolves target screen and route params for push/in-app notification tap.
+   */
+  resolveNavigationTarget(
+    rawData: Record<string, any>,
+    isTeacher: boolean
+  ): { screen: string | null; params: Record<string, any> } {
+    const notifType = String(rawData?.notification_type || rawData?.type || '').toUpperCase();
+    const explicitScreen = rawData?.screen || rawData?.link || null;
+    const studentId = rawData?.student_id || rawData?.studentId;
+
+    const params: Record<string, any> = {};
+    if (studentId) {
+      params.student_id = Number(studentId) || studentId;
+      params.studentId = Number(studentId) || studentId;
+    }
+    if (rawData?.exam_id) params.exam_id = Number(rawData.exam_id) || rawData.exam_id;
+    if (rawData?.exam_name) params.exam_name = rawData.exam_name;
+    if (rawData?.term_id) params.term_id = Number(rawData.term_id) || rawData.term_id;
+    if (rawData?.report_card_id) params.report_card_id = Number(rawData.report_card_id) || rawData.report_card_id;
+    if (rawData?.payment_id) params.payment_id = Number(rawData.payment_id) || rawData.payment_id;
+    if (rawData?.attendance_date) params.date = rawData.attendance_date;
+
+    let screen = explicitScreen;
+    if (screen === 'ParentMarks') {
+      screen = 'ParentResults';
+    }
+
+    if (!screen) {
+      if (notifType.includes('ABSENT') || notifType.includes('ATTEND')) {
+        screen = isTeacher ? 'TeacherAttendance' : 'ParentAttendance';
+      } else if (notifType.includes('REPORT_CARD')) {
+        screen = isTeacher ? 'TeacherResults' : 'ParentReportCards';
+      } else if (notifType.includes('MARK') || notifType.includes('EXAM') || notifType.includes('RESULT')) {
+        screen = isTeacher ? 'TeacherResults' : 'ParentResults';
+      } else if (notifType.includes('FEE')) {
+        screen = isTeacher ? null : 'ParentFees';
+      } else if (notifType.includes('TIMETABLE')) {
+        screen = isTeacher ? 'TeacherTimetable' : 'ParentTimetable';
+      } else if (notifType.includes('LEAVE')) {
+        screen = isTeacher ? 'TeacherLeave' : 'ParentLeave';
+      } else if (notifType.includes('EVENT') || notifType.includes('CALENDAR')) {
+        screen = isTeacher ? 'TeacherCalendar' : 'ParentCalendar';
+      }
+    }
+
+    return { screen, params };
   },
 };
 

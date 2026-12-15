@@ -357,7 +357,7 @@ export const resultService = {
       });
 
       const rows = response.data?.data;
-      if (Array.isArray(rows) && rows.length > 0) {
+      if (response.data?.success && Array.isArray(rows)) {
         const publishedRows = rows.filter(
           (r: any) =>
             r.is_published === undefined ||
@@ -371,7 +371,9 @@ export const resultService = {
           const groupKey = `${item.term_id || 0}_${eName}`;
           if (!grouped[groupKey]) {
             grouped[groupKey] = {
+              exam_id: item.exam_id,
               exam_name: eName,
+              exam_type: item.exam_type,
               exam_date: item.exam_date || '',
               term_id: item.term_id || undefined,
               term_name: item.term_name || undefined,
@@ -399,6 +401,7 @@ export const resultService = {
           grouped[groupKey].subjects.push({
             subject_name: item.subject_name || 'Subject',
             subject_type: item.subject_type || 'MAIN',
+            teacher_name: item.teacher_name || undefined,
             max_marks: max,
             passing_marks: pass,
             scored_marks: scored,
@@ -411,7 +414,9 @@ export const resultService = {
         const examResults = Object.values(grouped).map((g: any) => {
           const pct = g.total_marks > 0 ? Math.round((g.scored_marks / g.total_marks) * 100) : 0;
           return {
+            exam_id: g.exam_id,
             exam_name: g.exam_name,
+            exam_type: g.exam_type,
             exam_date: g.exam_date,
             term_id: g.term_id,
             term_name: g.term_name,

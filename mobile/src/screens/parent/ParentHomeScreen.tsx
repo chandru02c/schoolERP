@@ -33,10 +33,12 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth, ParentUser } from '../../context/AuthContext';
 import { useUser, StudentChild } from '../../context/UserContext';
+import { useAcademic } from '../../context/AcademicContext';
 import { attendanceService } from '../../services/attendanceService';
 import { timetableService, TimetablePeriod } from '../../services/timetableService';
 import { notificationService, NotificationItem } from '../../services/notificationService';
 import { eventService, EventItem } from '../../services/eventService';
+import { feesService } from '../../services/feesService';
 import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { useDoubleBackToExit } from '../../hooks/useDoubleBackToExit';
 import { colors } from '../../theme';
@@ -45,13 +47,20 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
   useDoubleBackToExit();
   const { user, setActiveStudent } = useAuth();
   const { childrenList, selectedChild, setSelectedChild, refreshChildren } = useUser();
+  const { activeYear } = useAcademic();
 
-  const [attendanceSummary, setAttendanceSummary] = useState({
-    presentCount: 42,
-    totalCount: 45,
-    percentage: 93.3,
+  const [attendanceSummary, setAttendanceSummary] = useState<{
+    presentCount: number;
+    totalCount: number;
+    percentage: number;
+    todayStatus: 'PRESENT' | 'ABSENT' | 'HOLIDAY' | 'SUNDAY';
+  }>({
+    presentCount: 0,
+    totalCount: 0,
+    percentage: 0,
     todayStatus: 'PRESENT',
   });
+  const [feeBadge, setFeeBadge] = useState<string>('Fees');
   const [todayPeriods, setTodayPeriods] = useState<TimetablePeriod[]>([]);
   const [recentNotifs, setRecentNotifs] = useState<NotificationItem[]>([]);
   const [upcomingEvents, setUpcomingEvents] = useState<EventItem[]>([]);
@@ -64,7 +73,11 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
   // Refresh all student-dependent modules whenever active student changes
   const loadStudentModules = useCallback(async () => {
     if (!activeStudent) {
+      setAttendanceSummary({ presentCount: 0, totalCount: 0, percentage: 0, todayStatus: 'PRESENT' });
+      setTodayPeriods([]);
+      setFeeBadge('Fees');
       setIsLoading(false);
+      setRefreshing(false);
       return;
     }
 
@@ -72,23 +85,47 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
       const studentId = activeStudent.student_id;
       const classId = activeStudent.class_id || 2;
       const section = activeStudent.section || 'A';
-      const todayStr = new Date().toISOString().split('T')[0];
 
-      // 1. Attendance
+      // 1. Attendance (exception-based real calculation from GET_STUDENT_REPORT)
       try {
-        const attRes = await attendanceService.getDailySheet({
-          class_id: classId,
-          section,
-          attendance_date: todayStr,
+        const reportRes = await attendanceService.getStudentReport(studentId, {
+          academic_year_id: activeYear?.academic_year_id,
         });
-        const thisStudent = attRes.students.find(
-          (s) => Number(s.student_id) === Number(studentId)
-        );
+        const startDate =
+          reportRes?.academic_year?.start_date ||
+          reportRes?.data?.academic_year?.start_date ||
+          activeYear?.start_date ||
+          undefined;
+        const holidays = Array.isArray(reportRes?.holidays)
+          ? reportRes.holidays
+          : Array.isArray(reportRes?.data?.holidays)
+          ? reportRes.data.holidays
+          : await attendanceService.getHolidays();
+        const studentsList = Array.isArray(reportRes?.students)
+          ? reportRes.students
+          : Array.isArray(reportRes?.data?.students)
+          ? reportRes.data.students
+          : [];
+        const studentData =
+          studentsList.find((s: any) => Number(s.student_id) === Number(studentId)) || studentsList[0];
+        const absentRecords = Array.isArray(reportRes?.absent_records)
+          ? reportRes.absent_records
+          : Array.isArray(studentData?.absent_records)
+          ? studentData.absent_records
+          : [];
+
+        const calcResult = attendanceService.calculateParentAttendance({
+          startDate,
+          endDate: new Date(),
+          absentRecords,
+          holidays,
+        });
+        const todayRec = calcResult.daily_records[0];
         setAttendanceSummary({
-          presentCount: 42,
-          totalCount: 45,
-          percentage: 93.3,
-          todayStatus: thisStudent?.status || 'PRESENT',
+          presentCount: calcResult.present_days,
+          totalCount: calcResult.total_working_days,
+          percentage: calcResult.attendance_percentage,
+          todayStatus: todayRec?.status || 'PRESENT',
         });
       } catch {}
 
@@ -98,11 +135,35 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           student_id: studentId,
           class_id: classId,
           section,
+          academic_set_id: activeStudent.academic_set_id,
+          academic_year_id: activeStudent.academic_year_id || activeYear?.academic_year_id,
         });
         setTodayPeriods(tt.todaySchedule || []);
+      } catch {
+        setTodayPeriods([]);
+      }
+
+      // 3. Fees summary badge
+      try {
+        const feeRes = await feesService.getParentStudentFees({
+          studentId,
+          academicYearId: activeYear?.academic_year_id ? Number(activeYear.academic_year_id) : undefined,
+        });
+        const feeItem = feeRes.students.find((s) => Number(s.student_id) === Number(studentId)) || feeRes.students[0];
+        if (feeItem) {
+          if (feeItem.balance_amount <= 0 && feeItem.total_fees > 0) {
+            setFeeBadge('Paid');
+          } else if (feeItem.balance_amount > 0) {
+            setFeeBadge(`Due ₹${Math.round(feeItem.balance_amount).toLocaleString('en-IN')}`);
+          } else {
+            setFeeBadge(feeItem.payment_status || 'Fees');
+          }
+        } else {
+          setFeeBadge('Due/Paid');
+        }
       } catch {}
 
-      // 3. Notifications
+      // 4. Notifications
       try {
         const notifs = await notificationService.getNotifications();
         setRecentNotifs(notifs.slice(0, 2));
@@ -117,7 +178,7 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
       setIsLoading(false);
       setRefreshing(false);
     }
-  }, [activeStudent]);
+  }, [activeStudent, activeYear?.academic_year_id, activeYear?.start_date]);
 
   useEffect(() => {
     // Ensure parent device token is synced with backend
@@ -127,7 +188,7 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 
   const onRefresh = () => {
     setRefreshing(true);
-    refreshChildren();
+    refreshChildren(true);
     loadStudentModules();
   };
 
@@ -198,7 +259,7 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
         icon: 'wallet-outline' as const,
         route: 'ParentFees',
         color: '#059669',
-        badge: 'Due/Paid',
+        badge: feeBadge,
       },
       {
         id: 'notifications',
@@ -225,7 +286,7 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
         badge: undefined,
       },
     ],
-    [attendanceSummary.percentage, recentNotifs, upcomingEvents.length]
+    [attendanceSummary.percentage, feeBadge, recentNotifs, upcomingEvents.length]
   );
 
   return (
@@ -316,9 +377,27 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
             </View>
 
             <View style={styles.heroStatusCol}>
-              <View style={styles.todayAttendanceBadge}>
-                <Text style={styles.todayAttendanceText}>
-                  {attendanceSummary.todayStatus === 'PRESENT' ? 'Present Today' : 'Absent Today'}
+              <View
+                style={[
+                  styles.todayAttendanceBadge,
+                  attendanceSummary.todayStatus === 'ABSENT' && { backgroundColor: '#FEE2E2' },
+                  (attendanceSummary.todayStatus === 'HOLIDAY' || attendanceSummary.todayStatus === 'SUNDAY') && { backgroundColor: '#FEF3C7' },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.todayAttendanceText,
+                    attendanceSummary.todayStatus === 'ABSENT' && { color: colors.error },
+                    (attendanceSummary.todayStatus === 'HOLIDAY' || attendanceSummary.todayStatus === 'SUNDAY') && { color: '#B45309' },
+                  ]}
+                >
+                  {attendanceSummary.todayStatus === 'PRESENT'
+                    ? 'Present Today'
+                    : attendanceSummary.todayStatus === 'ABSENT'
+                    ? 'Absent Today'
+                    : attendanceSummary.todayStatus === 'HOLIDAY'
+                    ? 'Holiday'
+                    : 'Sunday'}
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={colors.textMuted} style={{ marginTop: 6 }} />

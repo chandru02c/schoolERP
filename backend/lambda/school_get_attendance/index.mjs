@@ -9,6 +9,8 @@ import { dbQuery, dbExecute } from './db.mjs';
 import {
     validateOrg,
     extractOrgId,
+    extractParentContext,
+    validateParentStudentAccess,
     getActiveAcademicYear,
     validateTeacherClassAssignment
 } from './orgValidator.mjs';
@@ -70,6 +72,23 @@ export const handler = async (event) => {
     }
     const teacherId = Number(queryParams.teacher_id || body.teacher_id || headers['x-user-id'] || headers['X-User-Id'] || 0);
     const classId = queryParams.class_id || body.class_id || null;
+    const requestedStudentId = queryParams.student_id || queryParams.studentId || body.student_id || null;
+    const { isParent, parentId } = extractParentContext(event, body);
+
+    if (isParent) {
+        if (!parentId || parentId <= 0) {
+            return respond(403, false, 'Unauthorized: Parent identity is required.');
+        }
+        if (action === 'GET_STUDENT_REPORT' || requestedStudentId) {
+            if (!requestedStudentId || Number(requestedStudentId) <= 0) {
+                return respond(400, false, 'student_id is required.');
+            }
+            const allowed = await validateParentStudentAccess(dbExecute, orgId, parentId, Number(requestedStudentId));
+            if (!allowed) {
+                return respond(403, false, 'Unauthorized: Requested student is not assigned to this parent.');
+            }
+        }
+    }
 
     let assignment = null;
     let activeYear = null;
@@ -186,6 +205,7 @@ export const handler = async (event) => {
                     : (result?.students?.[0]?.student_id ? Number(result.students[0].student_id) : null);
 
                 if (studentId) {
+                    const targetYearId = params.academic_year_id || params.academic_id || activeYear?.academic_year_id || null;
                     const absentRows = await dbExecute(
                         `SELECT 
                             TO_CHAR(ah.attendance_date, 'YYYY-MM-DD') AS attendance_date,
@@ -197,11 +217,12 @@ export const handler = async (event) => {
                          JOIN school.attendance_header ah ON ah.id = ad.attendance_header_id
                          WHERE ad.org_id = $1 
                            AND ad.student_id = $2::BIGINT
+                           AND ($3::BIGINT IS NULL OR ah.academic_id IS NULL OR ah.academic_id = $3::BIGINT)
                            AND (ad.status_id = 2 OR ad.morning_status = 'ABSENT' OR ad.afternoon_status = 'ABSENT')
                            AND ad.is_deleted = FALSE
                            AND ah.is_deleted = FALSE
                          ORDER BY ah.attendance_date DESC;`,
-                        [orgId, studentId]
+                        [orgId, studentId, targetYearId ? Number(targetYearId) : null]
                     );
                     const validAbsentList = Array.isArray(absentRows) ? absentRows : [];
                     result.absent_records = validAbsentList;
