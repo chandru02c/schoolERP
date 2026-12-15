@@ -591,19 +591,9 @@ export const ParentFeesScreen = ({ navigation, route }: any) => {
               </ScrollView>
             ) : null}
 
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+            <View style={{ marginTop: 12 }}>
               <TouchableOpacity
-                style={[styles.modalOpenBtn, { flex: 1, marginTop: 0 }]}
-                onPress={() => {
-                  if (selectedReceipt && activeFeeData) {
-                    exportOrShareFeeReceipt(selectedReceipt, activeFeeData, 'download', orgFallback as any);
-                  }
-                }}
-              >
-                <Text style={styles.modalOpenBtnText}>Download PDF</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalOpenBtn, { flex: 1, marginTop: 0, backgroundColor: '#0D9488' }]}
+                style={[styles.modalOpenBtn, { marginTop: 0, backgroundColor: '#0D9488' }]}
                 onPress={() => {
                   if (selectedReceipt && activeFeeData) {
                     exportOrShareFeeReceipt(selectedReceipt, activeFeeData, 'share', orgFallback as any);

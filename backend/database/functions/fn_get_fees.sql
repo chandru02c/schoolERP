@@ -741,39 +741,29 @@ BEGIN
                       SELECT 1 FROM school.mobile_user_credentials muc
                       WHERE muc.id = p_parent_id
                         AND muc.org_id = p_org_id
-                        AND muc.user_type = 'PARENT'
-                        AND muc.status = 'ACTIVE'
+                        AND UPPER(muc.user_type) = 'PARENT'
+                        AND UPPER(muc.status) = 'ACTIVE'
                         AND (
-                            muc.mapped_student_ids @> jsonb_build_array(sm.student_id)
-                            OR muc.mapped_student_ids @> jsonb_build_array(sm.student_id::TEXT)
-                            OR muc.mapped_student_ids @> jsonb_build_array(sm.student_id::INT)
-                            OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', sm.student_id))
-                            OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', sm.student_id))
-                            OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', sm.student_id::TEXT))
-                            OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', sm.student_id::TEXT))
+                            (
+                                muc.mapped_student_ids IS NOT NULL
+                                AND jsonb_typeof(muc.mapped_student_ids) = 'array'
+                                AND EXISTS (
+                                    SELECT 1
+                                    FROM jsonb_array_elements(muc.mapped_student_ids) AS elem
+                                    WHERE COALESCE(
+                                        NULLIF(elem->>'student_id', ''),
+                                        NULLIF(elem->>'id', ''),
+                                        NULLIF(TRIM(BOTH '"' FROM elem::TEXT), '')
+                                    ) = sm.student_id::TEXT
+                                )
+                            )
                             OR (muc.phone_number IS NOT NULL AND muc.phone_number <> '' AND (
-                                muc.phone_number = adm.father_mobile OR muc.phone_number = adm.mother_mobile OR muc.phone_number = adm.guardian_mobile OR muc.phone_number = adm.primary_contact_number
+                                muc.phone_number = adm.father_mobile OR muc.phone_number = adm.mother_mobile OR muc.phone_number = adm.guardian_mobile
                             ))
                             OR (muc.email IS NOT NULL AND muc.email <> '' AND (
-                                LOWER(muc.email) = LOWER(adm.father_email) OR LOWER(muc.email) = LOWER(adm.mother_email) OR LOWER(muc.email) = LOWER(adm.guardian_email)
+                                LOWER(muc.email) = LOWER(adm.father_email) OR LOWER(muc.email) = LOWER(adm.mother_email)
                             ))
                         )
-                  )
-                  OR EXISTS (
-                      SELECT 1 FROM school.parent_student_mapping psm
-                      JOIN school.mobile_parent_auth mpa ON mpa.id = psm.parent_id AND mpa.org_id = psm.org_id
-                      JOIN school.mobile_user_credentials muc
-                        ON muc.org_id = psm.org_id
-                       AND muc.user_type = 'PARENT'
-                       AND muc.status = 'ACTIVE'
-                       AND (
-                           (COALESCE(mpa.email, '') <> '' AND LOWER(muc.email) = LOWER(mpa.email))
-                           OR (COALESCE(mpa.phone, '') <> '' AND muc.phone_number = mpa.phone)
-                       )
-                      WHERE psm.org_id = p_org_id
-                        AND muc.id = p_parent_id
-                        AND psm.student_id = sm.student_id
-                        AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
                   )
               )
         )

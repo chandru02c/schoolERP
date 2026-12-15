@@ -397,6 +397,7 @@ export const handler = async (event) => {
                         exam_id: body.exam_id || result?.data?.exam_id,
                         exam_name: body.exam_name || result?.data?.exam_name,
                         academic_set_id: body.academic_set_id || result?.data?.academic_set_id,
+                        publish_all_subjects: Boolean(body.publish_all_subjects ?? result?.data?.publish_all_subjects),
                         teacher_id: userId
                     },
                     dbExecute,

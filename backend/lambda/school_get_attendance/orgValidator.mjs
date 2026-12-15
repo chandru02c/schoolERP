@@ -214,61 +214,62 @@ export async function validateParentStudentAccess(dbExecute, orgId, parentId, st
         SELECT 1
         FROM school.student_master sm
         LEFT JOIN school.admission_application adm
-          ON adm.id = sm.admission_id AND adm.org_id = sm.org_id
+          ON adm.id = sm.admission_id
+         AND adm.org_id = sm.org_id
+         AND COALESCE(adm.is_deleted, FALSE) = FALSE
         WHERE sm.org_id = $1::BIGINT
           AND sm.student_id = $3::BIGINT
           AND sm.is_deleted = FALSE
-          AND (
-              EXISTS (
-                  SELECT 1
-                  FROM school.mobile_user_credentials muc
-                  WHERE muc.org_id = $1::BIGINT
-                    AND muc.id = $2::BIGINT
-                    AND muc.user_type = 'PARENT'
-                    AND muc.status = 'ACTIVE'
-                    AND (
-                        muc.mapped_student_ids @> jsonb_build_array($3::BIGINT)
-                        OR muc.mapped_student_ids @> jsonb_build_array($3::TEXT)
-                        OR muc.mapped_student_ids @> jsonb_build_array($3::INT)
-                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $3::BIGINT))
-                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $3::BIGINT))
-                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('student_id', $3::TEXT))
-                        OR muc.mapped_student_ids @> jsonb_build_array(jsonb_build_object('id', $3::TEXT))
-                        OR (
-                            adm.id IS NOT NULL AND (
-                                (muc.phone_number IS NOT NULL AND muc.phone_number <> '' AND (
-                                    muc.phone_number = adm.father_mobile
-                                    OR muc.phone_number = adm.mother_mobile
-                                    OR muc.phone_number = adm.guardian_mobile
-                                    OR muc.phone_number = adm.primary_contact_number
-                                ))
-                                OR (muc.email IS NOT NULL AND muc.email <> '' AND (
-                                    LOWER(muc.email) = LOWER(adm.father_email)
-                                    OR LOWER(muc.email) = LOWER(adm.mother_email)
-                                    OR LOWER(muc.email) = LOWER(adm.guardian_email)
-                                ))
+          AND EXISTS (
+              SELECT 1
+              FROM school.mobile_user_credentials muc
+              WHERE muc.org_id = $1::BIGINT
+                AND muc.id = $2::BIGINT
+                AND UPPER(muc.user_type) = 'PARENT'
+                AND UPPER(muc.status) = 'ACTIVE'
+                AND (
+                    (
+                        muc.mapped_student_ids IS NOT NULL
+                        AND jsonb_typeof(muc.mapped_student_ids) = 'array'
+                        AND EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(muc.mapped_student_ids) AS elem
+                            WHERE COALESCE(
+                                NULLIF(elem->>'student_id', ''),
+                                NULLIF(elem->>'id', ''),
+                                NULLIF(TRIM(BOTH '"' FROM elem::TEXT), '')
+                            ) = $3::TEXT
+                        )
+                    )
+                    OR (
+                        adm.id IS NOT NULL AND (
+                            (
+                                LENGTH(REGEXP_REPLACE(COALESCE(muc.phone_number, ''), '[^0-9]', '', 'g')) >= 7
+                                AND (
+                                    (LENGTH(REGEXP_REPLACE(COALESCE(adm.father_mobile, ''), '[^0-9]', '', 'g')) >= 7 AND (
+                                        REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g') = REGEXP_REPLACE(adm.father_mobile, '[^0-9]', '', 'g')
+                                        OR (LENGTH(REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g')) >= 10 AND LENGTH(REGEXP_REPLACE(adm.father_mobile, '[^0-9]', '', 'g')) >= 10 AND RIGHT(REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(adm.father_mobile, '[^0-9]', '', 'g'), 10))
+                                    ))
+                                    OR (LENGTH(REGEXP_REPLACE(COALESCE(adm.mother_mobile, ''), '[^0-9]', '', 'g')) >= 7 AND (
+                                        REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g') = REGEXP_REPLACE(adm.mother_mobile, '[^0-9]', '', 'g')
+                                        OR (LENGTH(REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g')) >= 10 AND LENGTH(REGEXP_REPLACE(adm.mother_mobile, '[^0-9]', '', 'g')) >= 10 AND RIGHT(REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(adm.mother_mobile, '[^0-9]', '', 'g'), 10))
+                                    ))
+                                    OR (LENGTH(REGEXP_REPLACE(COALESCE(adm.guardian_mobile, ''), '[^0-9]', '', 'g')) >= 7 AND (
+                                        REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g') = REGEXP_REPLACE(adm.guardian_mobile, '[^0-9]', '', 'g')
+                                        OR (LENGTH(REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g')) >= 10 AND LENGTH(REGEXP_REPLACE(adm.guardian_mobile, '[^0-9]', '', 'g')) >= 10 AND RIGHT(REGEXP_REPLACE(muc.phone_number, '[^0-9]', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(adm.guardian_mobile, '[^0-9]', '', 'g'), 10))
+                                    ))
+                                )
+                            )
+                            OR (
+                                NULLIF(TRIM(COALESCE(muc.email, '')), '') IS NOT NULL
+                                AND (
+                                    (NULLIF(TRIM(COALESCE(adm.father_email, '')), '') IS NOT NULL AND LOWER(TRIM(muc.email)) = LOWER(TRIM(adm.father_email)))
+                                    OR (NULLIF(TRIM(COALESCE(adm.mother_email, '')), '') IS NOT NULL AND LOWER(TRIM(muc.email)) = LOWER(TRIM(adm.mother_email)))
+                                )
                             )
                         )
                     )
-              )
-              OR EXISTS (
-                  SELECT 1
-                  FROM school.parent_student_mapping psm
-                  JOIN school.mobile_parent_auth mpa
-                    ON mpa.id = psm.parent_id AND mpa.org_id = psm.org_id
-                  JOIN school.mobile_user_credentials muc
-                    ON muc.org_id = psm.org_id
-                   AND muc.user_type = 'PARENT'
-                   AND muc.status = 'ACTIVE'
-                   AND (
-                       LOWER(COALESCE(muc.email, '')) = LOWER(COALESCE(mpa.email, '__none__'))
-                       OR (COALESCE(muc.phone_number, '') <> '' AND muc.phone_number = mpa.phone)
-                   )
-                  WHERE psm.org_id = $1::BIGINT
-                    AND psm.student_id = $3::BIGINT
-                    AND muc.id = $2::BIGINT
-                    AND (psm.status IS NULL OR UPPER(psm.status) = 'ACTIVE')
-              )
+                )
           )
         LIMIT 1;
     `;

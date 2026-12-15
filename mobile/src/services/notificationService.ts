@@ -53,6 +53,14 @@ const STORAGE_KEY_NOTIFS = '@school_erp_notifications';
 const STORAGE_KEY_TOKEN = '@school_erp_fcm_token';
 const STORAGE_KEY_LAST_SYNC = '@school_erp_notifs_last_sync';
 
+const isPlaceholderPushToken = (token?: string | null): boolean =>
+  !token || typeof token !== 'string' || token.includes('[dev_') || token.trim().length === 0;
+
+const getEasProjectId = (): string =>
+  Constants?.expoConfig?.extra?.eas?.projectId ??
+  Constants?.easConfig?.projectId ??
+  'f4180733-1200-49bd-b75a-0a65a7dd443d';
+
 export const notificationService = {
   /**
    * Initializes notification channel for Android (required for FCM push delivery)
@@ -77,16 +85,23 @@ export const notificationService = {
   },
 
   /**
-   * Register for push notifications via FCM / Expo Notifications.
-   * Priority: Expo Push Token (which routes to FCM for physical devices) -> Native FCM token -> Resilient fallback.
+   * Register for push notifications via Expo Notifications / native FCM.
+   * Priority: Expo Push Token (routed to FCM v1 for physical Android APKs) -> Native FCM token.
    */
   async registerForPushNotifications(): Promise<string | null> {
     try {
       if (Platform.OS === 'web') return null;
 
+      // Android 8+ requires creating the channel before acquiring or displaying notifications
       await this.setupNotificationChannel();
 
-      // Check and request runtime permissions
+      // Purge any legacy placeholder [dev_...] token so real physical tokens are acquired cleanly
+      const cached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+      if (cached && isPlaceholderPushToken(cached)) {
+        await storage.removeItem(STORAGE_KEY_TOKEN);
+      }
+
+      // Check and request runtime permissions (triggers POST_NOTIFICATIONS prompt on Android 13+)
       let finalStatus: string = 'undetermined';
       try {
         const { status: existingStatus } = await Notifications.getPermissionsAsync();
@@ -103,76 +118,65 @@ export const notificationService = {
       console.log('[NotificationService] Push notification permission status:', finalStatus);
 
       let token: string | null = null;
+      const projectId = getEasProjectId();
 
-      // 1. First priority: Obtain Expo Push Token (which is natively routed to FCM for physical devices)
-      const projectId =
-        Constants?.expoConfig?.extra?.eas?.projectId ??
-        Constants?.easConfig?.projectId ??
-        'f4180733-1200-49bd-b75a-0a65a7dd443d';
-
+      // 1. First priority: Obtain Expo Push Token (routes to FCM v1 for physical devices)
       try {
-        const expoTokenData = await Notifications.getExpoPushTokenAsync({
-          projectId,
-        });
-        if (expoTokenData?.data) {
+        const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+        if (expoTokenData?.data && !isPlaceholderPushToken(expoTokenData.data)) {
           token = String(expoTokenData.data);
-          console.log('[NotificationService] Acquired Expo Push Token with projectId:', token);
+          console.log('[NotificationService] Acquired Expo Push Token with projectId.');
         }
       } catch (expoErr: any) {
-        console.log('[NotificationService] Expo push token with projectId error, trying fallback:', expoErr?.message);
+        console.warn('[NotificationService] Expo push token with projectId failed:', expoErr?.message);
         try {
           const fallbackExpoData = await Notifications.getExpoPushTokenAsync();
-          if (fallbackExpoData?.data) {
+          if (fallbackExpoData?.data && !isPlaceholderPushToken(fallbackExpoData.data)) {
             token = String(fallbackExpoData.data);
-            console.log('[NotificationService] Acquired fallback Expo Push Token:', token);
+            console.log('[NotificationService] Acquired fallback Expo Push Token.');
           }
         } catch (fbErr: any) {
-          console.log('[NotificationService] Fallback Expo push token error:', fbErr?.message);
+          console.warn('[NotificationService] Fallback Expo push token failed:', fbErr?.message);
         }
       }
 
-      // 2. Second priority: Obtain Native device push token (FCM token using google-services.json)
+      // 2. Second priority: Native device push token (raw FCM token via google-services.json)
       if (!token) {
         try {
           const devicePushToken = await Notifications.getDevicePushTokenAsync();
-          if (devicePushToken?.data) {
+          if (devicePushToken?.data && !isPlaceholderPushToken(String(devicePushToken.data))) {
             token = String(devicePushToken.data);
-            console.log('[NotificationService] Acquired native device push token (FCM):', token);
+            console.log('[NotificationService] Acquired native FCM device push token.');
           }
         } catch (fcmErr: any) {
-          console.log('[NotificationService] Native device push token error:', fcmErr?.message);
+          console.warn('[NotificationService] Native device push token failed:', fcmErr?.message);
         }
       }
 
-      // 3. Resilient fallback: If offline or permissions pending, maintain a persistent unique device token
-      // so device_tokens table is NEVER left empty and user session can be correlated.
+      // 3. Fallback only to a previously verified real token (never generate fake dev_ tokens)
       if (!token) {
-        const cached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
-        if (cached) {
-          token = cached;
-          console.log('[NotificationService] Reusing previously cached device token:', token);
-        } else {
-          token = `ExponentPushToken[dev_${Platform.OS}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}]`;
-          console.log('[NotificationService] Generated resilient device push token:', token);
+        const validCached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+        if (validCached && !isPlaceholderPushToken(validCached)) {
+          token = validCached;
         }
       }
 
-      if (token) {
+      if (token && !isPlaceholderPushToken(token)) {
         await storage.setItem(STORAGE_KEY_TOKEN, token);
+        return token;
       }
 
-      return token;
+      console.warn('[NotificationService] No valid push token acquired; verify Firebase/Play Services and notification permission.');
+      return null;
     } catch (err: any) {
       console.warn('[NotificationService] Push registration exception:', err?.message);
-      const fallbackToken = `ExponentPushToken[dev_${Platform.OS}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}]`;
-      await storage.setItem(STORAGE_KEY_TOKEN, fallbackToken);
-      return fallbackToken;
+      return null;
     }
   },
 
   /**
    * Registers or updates device token in backend database for the logged-in user.
-   * Supports both Teacher and Parent users with automatic retry.
+   * Always fetches the live device/Expo push token first so physical devices never retain stale tokens.
    */
   async registerDeviceTokenWithBackend(userParam?: any, retryCount = 0): Promise<boolean> {
     try {
@@ -183,9 +187,21 @@ export const notificationService = {
         return false;
       }
 
-      const fcmToken = (await storage.getItem<string>(STORAGE_KEY_TOKEN)) || (await this.registerForPushNotifications());
+      const liveToken = await this.registerForPushNotifications();
+      const cachedToken = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+      const fcmToken = !isPlaceholderPushToken(liveToken)
+        ? liveToken
+        : !isPlaceholderPushToken(cachedToken)
+        ? cachedToken
+        : null;
+
       if (!fcmToken) {
-        console.warn('[NotificationService] Unable to resolve device token for user:', user?.id);
+        console.warn(`[NotificationService] Unable to resolve valid device token for user ${user?.id} (attempt ${retryCount + 1}).`);
+        if (retryCount < 2) {
+          setTimeout(() => {
+            this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
+          }, 2500);
+        }
         return false;
       }
 
@@ -210,8 +226,10 @@ export const notificationService = {
         role_type: roleType,
         fcm_token: fcmToken,
         device_type: Platform.OS.toUpperCase(),
-        device_model: Platform.select({ ios: 'Apple Device', android: 'Android Device', default: 'Mobile Device' }),
-        app_version: '1.0.0',
+        device_model:
+          Constants?.deviceName ||
+          Platform.select({ ios: 'Apple Device', android: 'Android Device', default: 'Mobile Device' }),
+        app_version: Constants?.expoConfig?.version || '1.0.0',
       };
 
       console.log('[NotificationService] Registering device token with backend:', {
@@ -233,7 +251,7 @@ export const notificationService = {
       return isSuccess;
     } catch (err: any) {
       console.warn(`[NotificationService] Error registering device token (attempt ${retryCount + 1}):`, err?.message);
-      // Auto-retry once after 2.5 seconds if network or gateway was temporarily unavailable
+      // Auto-retry up to 2 times if network or gateway was temporarily unavailable
       if (retryCount < 2) {
         setTimeout(() => {
           this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
@@ -258,13 +276,22 @@ export const notificationService = {
   ): () => void {
     const subs: Array<{ remove: () => void }> = [];
     try {
-      // 1. Listen for token refreshes
+      // 1. Listen for OS push token refreshes
       subs.push(
-        Notifications.addPushTokenListener((tokenData) => {
-          if (tokenData?.data) {
-            console.log('[NotificationService] Push token refreshed by OS:', tokenData.data);
-            storage.setItem(STORAGE_KEY_TOKEN, tokenData.data);
-            this.registerDeviceTokenWithBackend();
+        Notifications.addPushTokenListener(async (tokenData) => {
+          if (tokenData?.data && !isPlaceholderPushToken(String(tokenData.data))) {
+            let nextToken = String(tokenData.data);
+            try {
+              const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId: getEasProjectId() });
+              if (expoTokenData?.data && !isPlaceholderPushToken(expoTokenData.data)) {
+                nextToken = String(expoTokenData.data);
+              }
+            } catch {
+              // Keep native token from tokenData.data if Expo token exchange is unavailable
+            }
+            console.log('[NotificationService] Push token refreshed by OS.');
+            await storage.setItem(STORAGE_KEY_TOKEN, nextToken);
+            this.registerDeviceTokenWithBackend().catch(() => {});
           }
         })
       );

@@ -109,7 +109,6 @@ export const LoginScreen: React.FC = () => {
             <Ionicons name="school" size={48} color={colors.white} />
           </View>
           <Text style={styles.appTitle}>School ERP</Text>
-          <Text style={styles.schoolSubtitle}>St. Ann's School, Mysore</Text>
           <Text style={styles.poweredByText}>Powered by Fluvyntech</Text>
         </LinearGradient>
 
@@ -352,12 +351,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.white,
     letterSpacing: 0.5,
-  },
-  schoolSubtitle: {
-    fontSize: 13,
-    color: '#D1E0FF',
-    marginTop: 2,
-    fontWeight: '500',
   },
   poweredByText: {
     fontSize: 11,
