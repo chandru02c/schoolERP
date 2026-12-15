@@ -11,9 +11,11 @@ import {
   FormControlLabel,
   Switch,
 } from '@mui/material';
-import CloseIcon from '@mui/icons-material/Close';
-import PrintIcon from '@mui/icons-material/Print';
-import DownloadIcon from '@mui/icons-material/Download';
+import {
+  Close as CloseIcon,
+  Print as PrintIcon,
+  Download as DownloadIcon,
+} from '@mui/icons-material';
 import {
   FeeReceiptPayload,
   generateFeeReceiptHtml,

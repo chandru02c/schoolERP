@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, Rea
 import { storage } from '../services/storage';
 import { NotificationItem, STORAGE_KEYS } from '../constants';
 import { notificationService } from '../services/notificationService';
+import { useAuth } from './AuthContext';
 
 interface NotificationContextType {
   notifications: NotificationItem[];
@@ -65,21 +66,26 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
 ];
 
 export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { isAuthenticated, user } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   // Load notifications and persisted read states
   const fetchNotifications = useCallback(async () => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      return;
+    }
     try {
       setRefreshing(true);
       // Attempt to load from real backend API
       const remoteList = await notificationService.getNotifications();
-      if (remoteList && Array.isArray(remoteList) && remoteList.length > 0) {
+      if (remoteList && Array.isArray(remoteList)) {
         const mapped: NotificationItem[] = remoteList.map((item: any) => ({
           id: String(item.id),
           title: item.title,
           message: item.message,
-          link: item.link || (item.type === 'attendance' ? 'Attendance' : 'Events'),
+          link: item.link || item.metadata?.screen || 'ParentNotifications',
           time: item.time || (item.date ? item.date.substring(0, 10) : 'Today'),
           read: Boolean(item.read || item.is_read),
           type: item.type || 'general',
@@ -118,7 +124,7 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
     fetchNotifications();

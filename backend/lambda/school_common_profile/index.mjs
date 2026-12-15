@@ -353,9 +353,12 @@ export const handler = async (event) => {
             let mappedStudentIds = [];
             if (p.mapped_student_ids) {
                 try {
-                    mappedStudentIds = typeof p.mapped_student_ids === 'string'
+                    const parsedIds = typeof p.mapped_student_ids === 'string'
                         ? JSON.parse(p.mapped_student_ids)
                         : (Array.isArray(p.mapped_student_ids) ? p.mapped_student_ids : []);
+                    mappedStudentIds = (Array.isArray(parsedIds) ? parsedIds : [])
+                        .map((item) => Number(typeof item === 'object' && item !== null ? (item.student_id ?? item.id) : item))
+                        .filter((n) => !Number.isNaN(n) && n > 0);
                 } catch {
                     mappedStudentIds = [];
                 }
@@ -447,33 +450,13 @@ export const handler = async (event) => {
                             section: c.section_id || 'A',
                             gender: c.gender || 'Not Specified',
                             dob: c.dob ? String(c.dob).split('T')[0] : '',
-                            attendance: 94.5,
-                            attendancePercentage: 94.5,
-                            avatar: finalPhoto || 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=150&auto=format&fit=crop&q=80',
+                            avatar: finalPhoto || '',
                             avatar_url: finalPhoto,
                             student_photo: finalPhoto,
                             photo: finalPhoto
                         };
                     });
                 }
-            }
-
-            // Fallback for mapped IDs without DB admission link
-            if (children.length === 0 && mappedStudentIds.length > 0) {
-                children = mappedStudentIds.map((sId, idx) => ({
-                    id: String(sId),
-                    student_id: String(sId),
-                    name: `Student #${sId}`,
-                    student_name: `Student #${sId}`,
-                    class: 'Class 10',
-                    className: 'Class 10',
-                    section: 'A',
-                    rollNumber: String(sId),
-                    attendance: 94.0,
-                    attendancePercentage: 94.0,
-                    avatar: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=150&auto=format&fit=crop&q=80',
-                    student_photo: ''
-                }));
             }
 
             const parentProfile = {
@@ -490,7 +473,7 @@ export const handler = async (event) => {
                 avatar_url: p.profile_photo || '',
                 profile_photo: p.profile_photo || '',
                 relationship: 'Guardian',
-                address: 'Bangalore, India',
+                address: '',
                 org_id: orgId,
                 organization_name: orgDetails.organization_name,
                 org_name: orgDetails.organization_name,

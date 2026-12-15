@@ -384,7 +384,17 @@ BEGIN
             LEFT JOIN school.teacher_details td ON td.teacher_id = aset.class_teacher_id AND td.org_id = v_cred.org_id AND td.is_deleted = FALSE
             WHERE sm.org_id = v_cred.org_id
               AND sm.student_id IN (
-                  SELECT (jsonb_array_elements_text(v_cred.mapped_student_ids))::BIGINT
+                  SELECT COALESCE(
+                      NULLIF(elem->>'student_id', ''),
+                      NULLIF(elem->>'id', ''),
+                      NULLIF(TRIM(BOTH '"' FROM elem::TEXT), '')
+                  )::BIGINT
+                  FROM jsonb_array_elements(v_cred.mapped_student_ids) AS elem
+                  WHERE COALESCE(
+                      NULLIF(elem->>'student_id', ''),
+                      NULLIF(elem->>'id', ''),
+                      NULLIF(TRIM(BOTH '"' FROM elem::TEXT), '')
+                  ) ~ '^[0-9]+$'
               )
               AND sm.is_deleted = FALSE;
         END IF;

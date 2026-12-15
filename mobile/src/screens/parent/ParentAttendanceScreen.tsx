@@ -17,6 +17,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   StyleSheet,
   View,
@@ -29,14 +30,16 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useUser, StudentChild } from '../../context/UserContext';
+import { useAcademic } from '../../context/AcademicContext';
 import { attendanceService } from '../../services/attendanceService';
 import { colors } from '../../theme';
 import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { useBackToHome } from '../../hooks/useBackToHome';
 
-export const ParentAttendanceScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Parent');
-  const { childrenList, selectedChild, setSelectedChild } = useUser();
+  const { childrenList, selectedChild, setSelectedChild, selectStudentById } = useUser();
+  const { activeYear } = useAcademic();
   const activeStudent = selectedChild || childrenList[0];
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -65,21 +68,41 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any }> = ({ navigati
     remarks?: string;
   }>>([]);
 
+  const routeStudentId = route?.params?.student_id || route?.params?.studentId;
+
+  useEffect(() => {
+    if (routeStudentId) {
+      selectStudentById(routeStudentId);
+    }
+  }, [routeStudentId, selectStudentById]);
+
   const loadAttendance = useCallback(async () => {
     if (!activeStudent) {
+      setReport({
+        total_working_days: 0,
+        absent_days: 0,
+        present_days: 0,
+        attendance_percentage: 0,
+      });
+      setHistoryRecords([]);
       setIsLoading(false);
+      setRefreshing(false);
       return;
     }
 
     try {
       // 1. Fetch Student Attendance Report, active academic year, holidays and absent exceptions
-      const reportRes = await attendanceService.getStudentReport(activeStudent.student_id);
+      const reportRes = await attendanceService.getStudentReport(
+        activeStudent.student_id,
+        activeYear?.academic_year_id ? { academic_year_id: activeYear.academic_year_id } : undefined
+      );
 
       const startDate =
         reportRes?.academic_year?.start_date ||
         reportRes?.academic_year?.academic_year_start ||
         reportRes?.data?.academic_year?.start_date ||
         reportRes?.data?.academic_year?.academic_year_start ||
+        activeYear?.start_date ||
         '2026-06-01';
 
       let holidays: any[] = [];
@@ -157,12 +180,19 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any }> = ({ navigati
       setIsLoading(false);
       setRefreshing(false);
     }
-  }, [activeStudent]);
+  }, [activeStudent?.student_id, activeYear?.academic_year_id, activeYear?.start_date]);
 
   useEffect(() => {
+    setHistoryRecords([]);
     setIsLoading(true);
     loadAttendance();
   }, [loadAttendance]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAttendance();
+    }, [loadAttendance])
+  );
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);

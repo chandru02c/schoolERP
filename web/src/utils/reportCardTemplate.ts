@@ -34,12 +34,34 @@ export interface OrgReportCardFallback {
   postal_code?: string;
 }
 
+const pickStr = (primary: unknown, secondary: unknown): string => {
+  const p = primary === null || primary === undefined ? '' : String(primary).trim();
+  if (p) return p;
+  const s = secondary === null || secondary === undefined ? '' : String(secondary).trim();
+  return s;
+};
+
 export const generateReportCardHtml = (
   reportCard: ReportCardItem,
   orgFallback?: OrgReportCardFallback
 ): string => {
   const data = reportCard.report_data || {};
-  const org = { ...(orgFallback || {}), ...(data.organization || {}) };
+  const snapOrg = data.organization || {};
+  const fbOrg = orgFallback || {};
+  const org = {
+    organization_name: pickStr(fbOrg.organization_name, snapOrg.organization_name),
+    organization_logo_url: pickStr(fbOrg.organization_logo_url, snapOrg.organization_logo_url),
+    logo_url: pickStr(fbOrg.logo_url, snapOrg.logo_url),
+    school_image_url: pickStr(fbOrg.school_image_url, snapOrg.school_image_url),
+    affiliation_name: pickStr(fbOrg.affiliation_name, snapOrg.affiliation_name),
+    affiliation_number: pickStr(fbOrg.affiliation_number, snapOrg.affiliation_number),
+    address_line_1: pickStr(fbOrg.address_line_1, snapOrg.address_line_1),
+    address_line_2: pickStr(fbOrg.address_line_2, snapOrg.address_line_2),
+    city: pickStr(fbOrg.city, snapOrg.city),
+    state: pickStr(fbOrg.state, snapOrg.state),
+    postal_code: pickStr(fbOrg.postal_code, snapOrg.postal_code),
+  };
+
   const student = data.student || {};
   const term = data.term || {};
   const scholasticSubjects: any[] = Array.isArray(data.scholastic_subjects)
@@ -47,6 +69,13 @@ export const generateReportCardHtml = (
     : [];
   const coScholasticSubjects: any[] = Array.isArray(data.co_scholastic_subjects)
     ? data.co_scholastic_subjects
+    : [];
+  const extraCoCurriculum: any[] = Array.isArray(data.extra_co_curriculum)
+    ? data.extra_co_curriculum
+    : Array.isArray(data.extra_curricular)
+    ? data.extra_curricular
+    : Array.isArray(data.extracurricular_activities)
+    ? data.extracurricular_activities
     : [];
   const attendance = data.attendance_summary || {
     total_working_days: reportCard.total_working_days ?? 0,
@@ -65,7 +94,7 @@ export const generateReportCardHtml = (
     overall_grade: reportCard.overall_grade || '—',
   };
 
-  // Derive distinct exams across scholastic subjects in chronological order
+  // Derive distinct scholastic exams in order and backfill max_marks from subject exam rows
   const examColumnsMap = new Map<string, { exam_name: string; max_marks: number }>();
   if (Array.isArray(data.exams_list) && data.exams_list.length > 0) {
     data.exams_list.forEach((ex: any) => {
@@ -79,11 +108,16 @@ export const generateReportCardHtml = (
   }
   scholasticSubjects.forEach((subj: any) => {
     (subj.exams || []).forEach((ex: any) => {
-      if (ex?.exam_name && !examColumnsMap.has(ex.exam_name)) {
+      if (!ex?.exam_name) return;
+      const existing = examColumnsMap.get(ex.exam_name);
+      const exMax = Number(ex.max_marks || 0);
+      if (!existing) {
         examColumnsMap.set(ex.exam_name, {
           exam_name: ex.exam_name,
-          max_marks: Number(ex.max_marks || 0),
+          max_marks: exMax,
         });
+      } else if (existing.max_marks <= 0 && exMax > 0) {
+        existing.max_marks = exMax;
       }
     });
   });
@@ -93,7 +127,8 @@ export const generateReportCardHtml = (
   const orgLogoUrl = org.organization_logo_url || org.logo_url || '';
   const schoolImageUrl = org.school_image_url || '';
   const addressParts = [org.address_line_1, org.address_line_2].filter(Boolean).join(', ');
-  const cityStatePin = [org.city, org.state, org.postal_code].filter(Boolean).join(', ');
+  const stateWithPin = [org.state, org.postal_code].filter(Boolean).join('-');
+  const cityStatePin = [org.city, stateWithPin].filter(Boolean).join(', ');
   const affiliationText = [
     org.affiliation_name ? `AFFILIATED TO ${org.affiliation_name}` : '',
     org.affiliation_number ? `AFFILIATION NO: ${org.affiliation_number}` : '',
@@ -110,24 +145,22 @@ export const generateReportCardHtml = (
   const fatherName = student.father_name || student.guardian_name || '—';
   const motherName = student.mother_name || '—';
 
-  const coScholasticRows = coScholasticSubjects.length;
-  const useTwoCoTables = coScholasticRows > 2;
-  const coMid = useTwoCoTables ? Math.ceil(coScholasticRows / 2) : coScholasticRows;
+  const coMid = Math.ceil(coScholasticSubjects.length / 2);
   const coLeft = coScholasticSubjects.slice(0, coMid);
-  const coRight = useTwoCoTables ? coScholasticSubjects.slice(coMid) : [];
+  const coRight = coScholasticSubjects.slice(coMid);
 
   // Build SVG Performance Graph
-  const svgWidth = 720;
+  const svgWidth = 520;
   const svgHeight = 148;
-  const padLeft = 36;
-  const padRight = 14;
+  const padLeft = 32;
+  const padRight = 12;
   const padTop = 20;
   const padBottom = 30;
   const plotW = svgWidth - padLeft - padRight;
   const plotH = svgHeight - padTop - padBottom;
   const barCount = Math.max(scholasticSubjects.length, 1);
   const slotW = plotW / barCount;
-  const barW = Math.min(38, Math.max(16, slotW * 0.52));
+  const barW = Math.min(34, Math.max(14, slotW * 0.5));
 
   const barsSvg = scholasticSubjects
     .map((subj, idx) => {
@@ -136,13 +169,13 @@ export const generateReportCardHtml = (
       const x = padLeft + idx * slotW + (slotW - barW) / 2;
       const y = padTop + plotH - h;
       const shortLabel =
-        String(subj.subject_name || '').length > 11
-          ? `${String(subj.subject_name).slice(0, 10)}…`
+        String(subj.subject_name || '').length > 10
+          ? `${String(subj.subject_name).slice(0, 9)}…`
           : String(subj.subject_name || '');
       return `
-        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="#2c7a7b" />
-        <text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(12, y - 5).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1a202c">${pct.toFixed(0)}%</text>
-        <text x="${(x + barW / 2).toFixed(1)}" y="${svgHeight - 10}" text-anchor="middle" font-size="9.5" fill="#2d3748">${escapeHtml(shortLabel)}</text>
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="#2c7a7b" />
+        <text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(11, y - 4).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#1a202c">${pct.toFixed(0)}%</text>
+        <text x="${(x + barW / 2).toFixed(1)}" y="${svgHeight - 9}" text-anchor="middle" font-size="9" fill="#2d3748">${escapeHtml(shortLabel)}</text>
       `;
     })
     .join('');
@@ -159,7 +192,7 @@ export const generateReportCardHtml = (
 
   const scholasticRowsHtml =
     scholasticSubjects.length === 0
-      ? `<tr><td colspan="${examColumns.length + 5}" style="text-align:center;color:#718096;padding:12px;">No published scholastic exam marks recorded for this term.</td></tr>`
+      ? `<tr><td colspan="${examColumns.length + 5}" style="text-align:center;color:#718096;padding:10px;">No published scholastic exam marks recorded for this term.</td></tr>`
       : scholasticSubjects
           .map((subj) => {
             const examMap = new Map<string, any>();
@@ -189,27 +222,18 @@ export const generateReportCardHtml = (
           .join('');
 
   const totalExamMaxRow = examColumns
-    .map((col) => `<th class="num">${escapeHtml(col.max_marks || '—')}</th>`)
+    .map((col) => `<th class="num">${escapeHtml(col.max_marks > 0 ? col.max_marks : '—')}</th>`)
     .join('');
 
   const examHeadersHtml = examColumns
-    .map((col) => `<th class="exam-col">${escapeHtml(col.exam_name)}</th>`)
+    .map((col) => `<th class="exam-col"><div class="v-hdr"><span>${escapeHtml(col.exam_name)}</span></div></th>`)
     .join('');
 
-  const renderCoTable = (items: any[]) => {
-    if (items.length === 0) {
-      return `
-        <table class="mini-table">
-          <thead><tr><th>Co-Scholastic Areas</th><th>${escapeHtml(termName)}</th></tr></thead>
-          <tbody><tr><td colspan="2" style="text-align:center;color:#718096;">No records</td></tr></tbody>
-        </table>
-      `;
-    }
-    return `
-      <table class="mini-table">
-        <thead><tr><th>Co-Scholastic Areas</th><th style="width:74px;text-align:center;">${escapeHtml(termName)}</th></tr></thead>
-        <tbody>
-          ${items
+  const renderCoTable = (items: any[], emptyText = 'No records') => {
+    const bodyHtml =
+      items.length === 0
+        ? `<tr><td colspan="2" style="text-align:center;color:#718096;font-size:10px;">${escapeHtml(emptyText)}</td></tr>`
+        : items
             .map(
               (item) => `
             <tr>
@@ -218,11 +242,35 @@ export const generateReportCardHtml = (
             </tr>
           `
             )
-            .join('')}
-        </tbody>
+            .join('');
+
+    return `
+      <table class="mini-table">
+        <thead><tr><th>Co-Scholastic Areas</th><th style="width:66px;text-align:center;">${escapeHtml(termName)}</th></tr></thead>
+        <tbody>${bodyHtml}</tbody>
       </table>
     `;
   };
+
+  const extraRowsHtml =
+    extraCoCurriculum.length === 0
+      ? `<tr><td colspan="2" style="text-align:center;color:#718096;font-size:10px;padding:14px 6px;">No activities recorded</td></tr>`
+      : extraCoCurriculum
+          .map((item) => {
+            const label = item.activity_name || item.subject_name || item.name || '';
+            const rawVal = item.value ?? item.status ?? item.grade ?? '✓';
+            const displayVal =
+              rawVal === true || String(rawVal).toUpperCase() === 'ACTIVE' || String(rawVal).toUpperCase() === 'PARTICIPATED'
+                ? '✓'
+                : String(rawVal || '✓');
+            return `
+              <tr>
+                <td style="font-weight:700;">${escapeHtml(label)}</td>
+                <td style="text-align:center;font-weight:800;font-size:13px;">${escapeHtml(displayVal)}</td>
+              </tr>
+            `;
+          })
+          .join('');
 
   const gradeRangeLabel = gradingScale.length > 0
     ? `${gradingScale[0].grade}–${gradingScale[gradingScale.length - 1].grade}`
@@ -235,14 +283,14 @@ export const generateReportCardHtml = (
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(studentName)} - ${escapeHtml(termName)} Report Card</title>
   <style>
-    @page { size: A4 portrait; margin: 8mm; }
+    @page { size: A4 portrait; margin: 7mm 8mm; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 8px;
+      padding: 6px 10px;
       font-family: "Segoe UI", Arial, Helvetica, sans-serif;
-      color: #1a202c;
-      background: #f7fafc;
+      color: #111827;
+      background: #ffffff;
       font-size: 11px;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
@@ -250,11 +298,17 @@ export const generateReportCardHtml = (
     .sheet {
       width: 100%;
       max-width: 794px;
+      min-height: 279mm;
       margin: 0 auto;
       background: #ffffff;
-      border: 1.5px solid #2d3748;
-      padding: 12px 14px 14px;
+      border: none;
+      padding: 4px 6px 6px;
+      display: flex;
+      flex-direction: column;
       overflow-wrap: break-word;
+    }
+    .content-top {
+      flex: 1 0 auto;
     }
     .header {
       display: flex;
@@ -262,22 +316,23 @@ export const generateReportCardHtml = (
       justify-content: space-between;
       gap: 10px;
       padding-bottom: 6px;
+      border-bottom: 1.5px solid #2f855a;
       break-inside: avoid;
       page-break-inside: avoid;
     }
     .logo-box {
-      width: 66px;
-      height: 66px;
+      width: 68px;
+      height: 68px;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
     }
     .logo-box img {
-      max-width: 66px;
-      max-height: 66px;
+      max-width: 68px;
+      max-height: 68px;
       object-fit: contain;
-      border-radius: 6px;
+      border-radius: 4px;
     }
     .school-center {
       flex: 1;
@@ -285,16 +340,16 @@ export const generateReportCardHtml = (
       min-width: 0;
     }
     .school-name {
-      font-size: 19px;
+      font-size: 22px;
       font-weight: 800;
       color: #111827;
       margin: 0 0 2px 0;
-      letter-spacing: 0.2px;
+      line-height: 1.15;
       word-break: break-word;
     }
     .school-addr {
       font-size: 10.5px;
-      color: #374151;
+      color: #1f2937;
       line-height: 1.3;
     }
     .school-affil {
@@ -304,57 +359,55 @@ export const generateReportCardHtml = (
       margin-top: 2px;
       text-transform: uppercase;
     }
-    .report-banner {
-      background: #ead1b8;
+    .report-title {
       text-align: center;
       font-weight: 800;
       font-size: 12px;
       letter-spacing: 0.4px;
-      padding: 4px 8px;
-      margin: 5px 0 6px;
+      padding: 5px 4px 6px;
       text-transform: uppercase;
-      border: 1px solid #d4b08c;
+      color: #111827;
       break-after: avoid;
     }
     .section-bar {
-      background: #63c5a6;
+      background: #67d6b5;
       color: #111827;
       font-weight: 700;
       font-size: 11.5px;
       text-align: center;
       padding: 3px 8px;
-      border: 1px solid #4aa88b;
+      border: 1px solid #4ba88d;
       break-after: avoid;
     }
     .section-bar.amber {
       background: #f5dfbf;
-      border-color: #d6bc96;
+      border-color: #8a7f70;
       text-align: left;
       padding-left: 8px;
     }
     .student-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 3px 16px;
-      padding: 6px 4px 8px;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 3px 18px;
+      padding: 6px 4px 7px;
       font-size: 11px;
       break-inside: avoid;
       page-break-inside: avoid;
     }
     .info-row {
       display: flex;
-      gap: 6px;
+      gap: 4px;
       min-width: 0;
     }
     .info-label {
-      width: 112px;
+      width: 114px;
       font-weight: 700;
       color: #111827;
       flex-shrink: 0;
     }
     .info-val {
       font-weight: 600;
-      color: #1f2937;
+      color: #111827;
       word-break: break-word;
       min-width: 0;
     }
@@ -366,11 +419,11 @@ export const generateReportCardHtml = (
       width: 100%;
       border-collapse: collapse;
       margin-top: 2px;
-      font-size: ${examColumns.length > 4 ? '9.5px' : '10.5px'};
+      font-size: ${examColumns.length > 5 ? '9.5px' : '10.5px'};
     }
     table.scholastic th, table.scholastic td {
-      border: 1px solid #374151;
-      padding: 4px 5px;
+      border: 1px solid #4a8c5c;
+      padding: 3px 5px;
       word-break: break-word;
     }
     table.scholastic tr {
@@ -380,16 +433,47 @@ export const generateReportCardHtml = (
     table.scholastic thead {
       display: table-header-group;
     }
-    table.scholastic thead th {
-      background: #d8cfd8;
+    table.scholastic tr.top-grp th.part-hdr {
+      background: #ead9c7;
       font-weight: 700;
       text-align: center;
       color: #111827;
     }
-    table.scholastic tr.max-row th {
-      background: #f1edf1;
+    table.scholastic tr.top-grp th.term-hdr {
+      background: #c3c1d1;
       font-weight: 700;
+      text-align: center;
+      color: #111827;
+    }
+    table.scholastic tr.col-hdr th {
+      background: #dedede;
+      font-weight: 700;
+      text-align: center;
+      color: #111827;
+      vertical-align: middle;
+    }
+    table.scholastic tr.col-hdr th.subj-hdr {
+      background: #ffffff;
+    }
+    .v-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 82px;
+      margin: 0 auto;
+    }
+    .v-hdr span {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      white-space: nowrap;
       font-size: 10px;
+      font-weight: 700;
+    }
+    table.scholastic tr.max-row th {
+      background: #dedfc7;
+      font-weight: 700;
+      font-size: 10.5px;
+      color: #111827;
     }
     table.scholastic td.subj-name {
       font-weight: 600;
@@ -406,8 +490,8 @@ export const generateReportCardHtml = (
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 6px 12px;
-      padding: 6px 4px 8px;
+      gap: 6px 14px;
+      padding: 6px 2px 7px;
       font-weight: 800;
       font-size: 11.5px;
       color: #111827;
@@ -416,7 +500,7 @@ export const generateReportCardHtml = (
     }
     .part2-grid {
       display: grid;
-      grid-template-columns: ${coRight.length > 0 ? '1fr 1fr 1.2fr' : '1fr 1.15fr'};
+      grid-template-columns: 1fr 1fr 1.25fr;
       gap: 8px;
       margin: 6px 0 8px;
       align-items: stretch;
@@ -431,17 +515,17 @@ export const generateReportCardHtml = (
       page-break-inside: avoid;
     }
     table.mini-table th, table.mini-table td {
-      border: 1px solid #374151;
-      padding: 3px 5px;
+      border: 1px solid #4a8c5c;
+      padding: 3.5px 6px;
       word-break: break-word;
     }
     table.mini-table thead th {
-      background: #f5dfbf;
+      background: #f3f1df;
       font-weight: 700;
-      text-align: left;
+      text-align: center;
     }
     .att-grade-box {
-      border: 1px solid #374151;
+      border: 1px solid #4a8c5c;
       padding: 6px 8px;
       display: flex;
       flex-direction: column;
@@ -452,7 +536,7 @@ export const generateReportCardHtml = (
     .att-block {
       text-align: center;
       padding-bottom: 5px;
-      border-bottom: 1px solid #cbd5e0;
+      border-bottom: 1.2px solid #4a8c5c;
     }
     .att-title {
       font-weight: 800;
@@ -479,156 +563,207 @@ export const generateReportCardHtml = (
       break-inside: avoid;
       page-break-inside: avoid;
     }
-    .graph-box {
+    .graph-extra-box {
       border: 1px solid #374151;
-      margin-top: 3px;
-      padding: 4px 6px;
+      margin-top: 5px;
+      display: grid;
+      grid-template-columns: 2.25fr 1fr;
+      align-items: stretch;
       background: #ffffff;
     }
+    .graph-pane {
+      padding: 4px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+    }
+    .extra-pane {
+      border-left: 1px solid #374151;
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    table.extra-table {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+      font-size: 10.5px;
+    }
+    table.extra-table th, table.extra-table td {
+      border: 1px solid #1f2937;
+      padding: 5px 6px;
+      word-break: break-word;
+    }
+    table.extra-table thead th {
+      background: #6ad7e5;
+      color: #111827;
+      font-weight: 700;
+      text-align: center;
+    }
     .sig-section {
+      margin-top: auto;
+      padding-top: 8px;
       break-inside: avoid;
       page-break-inside: avoid;
     }
     .sig-banner {
       background: #e6b8dc;
-      border: 1px solid #c795bd;
+      border: 1px solid #a87da0;
       text-align: center;
       font-weight: 800;
       font-size: 11px;
       padding: 3px;
-      margin-top: 8px;
     }
     .signatures {
       display: flex;
       justify-content: space-between;
       align-items: flex-end;
       gap: 12px;
-      padding: 28px 10px 4px;
+      padding: 30px 6px 2px;
       font-weight: 700;
       font-size: 10.5px;
+      font-style: italic;
     }
     .sig-item {
-      border-top: 1px solid #4a5568;
-      padding-top: 4px;
+      border-top: 1px solid #64748b;
+      padding-top: 3px;
       min-width: 135px;
       text-align: center;
     }
     @media (max-width: 640px) {
       body { padding: 4px; }
-      .sheet { padding: 10px; }
+      .sheet { min-height: auto; padding: 4px; }
       .student-grid { grid-template-columns: 1fr; }
       .part2-grid { grid-template-columns: 1fr; }
-      .signatures { flex-direction: column; align-items: stretch; gap: 22px; padding-top: 20px; }
+      .graph-extra-box { grid-template-columns: 1fr; }
+      .extra-pane { border-left: none; border-top: 1px solid #374151; }
+      .signatures { flex-direction: column; align-items: stretch; gap: 20px; padding-top: 20px; }
     }
     @media print {
       body { background: #ffffff; padding: 0; margin: 0; }
-      .sheet { border: 1.5px solid #2d3748; max-width: none; width: 100%; }
+      .sheet { border: none; max-width: none; width: 100%; min-height: 280mm; padding: 0; }
       .table-wrap { overflow-x: visible; }
     }
   </style>
 </head>
 <body>
   <div class="sheet">
-    <div class="header">
-      <div class="logo-box">
-        ${orgLogoUrl ? `<img src="${escapeHtml(orgLogoUrl)}" alt="School Logo" onerror="this.style.display='none'" />` : ''}
-      </div>
-      <div class="school-center">
-        <div class="school-name">${escapeHtml(schoolName)}</div>
-        ${addressParts ? `<div class="school-addr">${escapeHtml(addressParts)}</div>` : ''}
-        ${cityStatePin ? `<div class="school-addr">${escapeHtml(cityStatePin)}</div>` : ''}
-        ${affiliationText ? `<div class="school-affil">${escapeHtml(affiliationText)}</div>` : ''}
-      </div>
-      <div class="logo-box">
-        ${schoolImageUrl ? `<img src="${escapeHtml(schoolImageUrl)}" alt="School Image" onerror="this.style.display='none'" />` : ''}
-      </div>
-    </div>
-
-    <div class="report-banner">
-      ${escapeHtml(termName)} PROGRESS REPORT ${yearName ? `- ${escapeHtml(yearName)}` : ''}
-    </div>
-
-    <div class="section-bar">Student Profile</div>
-    <div class="student-grid">
-      <div class="info-row"><span class="info-label">STUDENT'S NAME :</span><span class="info-val">${escapeHtml(studentName)}</span></div>
-      <div class="info-row"><span class="info-label">ADMN. NO. :</span><span class="info-val">${escapeHtml(admissionNo)}</span></div>
-      <div class="info-row"><span class="info-label">CLASS - SEC :</span><span class="info-val">${escapeHtml(classSec)}</span></div>
-      <div class="info-row"><span class="info-label">FATHER'S NAME :</span><span class="info-val">${escapeHtml(fatherName)}</span></div>
-      <div class="info-row"><span class="info-label">ROLL NO. :</span><span class="info-val">${escapeHtml(rollNo)}</span></div>
-      <div class="info-row"><span class="info-label">MOTHER'S NAME :</span><span class="info-val">${escapeHtml(motherName)}</span></div>
-    </div>
-
-    <div class="table-wrap">
-    <table class="scholastic">
-      <thead>
-        <tr>
-          <th style="width:140px;">PART-1<br/>SCHOLASTIC AREAS</th>
-          <th colspan="${examColumns.length + 4}">${escapeHtml(termName)}</th>
-        </tr>
-        <tr>
-          <th>SUBJECTS</th>
-          ${examHeadersHtml}
-          <th>Marks Obtained</th>
-          <th>Max Marks</th>
-          <th>Percentage</th>
-          <th>Grade</th>
-        </tr>
-        <tr class="max-row">
-          <th style="text-align:left;">MAX MARKS</th>
-          ${totalExamMaxRow}
-          <th class="num">${escapeHtml(overall.total_max_marks || '—')}</th>
-          <th class="num">—</th>
-          <th class="num">100%</th>
-          <th class="num">${escapeHtml(gradeRangeLabel)}</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${scholasticRowsHtml}
-      </tbody>
-    </table>
-    </div>
-
-    <div class="totals-strip">
-      <span>TOTAL MARKS: ${escapeHtml(overall.total_obtained_marks)} / ${escapeHtml(overall.total_max_marks)}</span>
-      <span>PERCENTAGE: ${escapeHtml(Number(overall.percentage ?? 0).toFixed(1))}%</span>
-      ${reportCard.class_rank ? `<span>RANK: #${escapeHtml(reportCard.class_rank)}</span>` : ''}
-      <span>OVERALL GRADE: ${escapeHtml(overall.overall_grade || '—')}</span>
-    </div>
-
-    <div class="section-bar amber">Part 2: Co-Scholastic Areas &amp; Attendance</div>
-    <div class="part2-grid">
-      <div>${renderCoTable(coLeft)}</div>
-      ${coRight.length > 0 ? `<div>${renderCoTable(coRight)}</div>` : ''}
-      <div class="att-grade-box">
-        <div class="att-block">
-          <div class="att-title">TOTAL ATTENDANCE</div>
-          <div style="font-weight:600;margin-bottom:2px;">${escapeHtml(termName)}</div>
-          <div style="font-size:12.5px;font-weight:800;">${escapeHtml(attendance.present_days)} / ${escapeHtml(attendance.total_working_days)} (${escapeHtml(Number(attendance.attendance_percentage ?? 0).toFixed(1))}%)</div>
-          <div style="font-size:10px;color:#4a5568;margin-top:2px;">Absent Days: ${escapeHtml(attendance.absent_days)}</div>
+    <div class="content-top">
+      <div class="header">
+        <div class="logo-box">
+          ${orgLogoUrl ? `<img src="${escapeHtml(orgLogoUrl)}" alt="School Logo" onerror="this.style.display='none'" />` : ''}
         </div>
-        <div class="scale-block">
-          <div class="scale-title">GRADING SCALE</div>
-          <div class="scale-grid">
-            ${gradingScale
-              .map(
-                (g) =>
-                  `<span>${escapeHtml(g.grade)}: ${escapeHtml(g.min_percentage)}–${escapeHtml(g.max_percentage)}</span>`
-              )
-              .join('')}
+        <div class="school-center">
+          <div class="school-name">${escapeHtml(schoolName)}</div>
+          ${addressParts ? `<div class="school-addr">${escapeHtml(addressParts)}</div>` : ''}
+          ${cityStatePin ? `<div class="school-addr">${escapeHtml(cityStatePin)}</div>` : ''}
+          ${affiliationText ? `<div class="school-affil">${escapeHtml(affiliationText)}</div>` : ''}
+        </div>
+        <div class="logo-box">
+          ${schoolImageUrl ? `<img src="${escapeHtml(schoolImageUrl)}" alt="School Emblem" onerror="this.style.display='none'" />` : ''}
+        </div>
+      </div>
+
+      <div class="report-title">
+        ${escapeHtml(termName)} PROGRESS REPORT${yearName ? ` - ${escapeHtml(yearName)}` : ''}
+      </div>
+
+      <div class="section-bar">Student Profile</div>
+      <div class="student-grid">
+        <div class="info-row"><span class="info-label">STUDENT'S NAME</span><span class="info-val">: ${escapeHtml(studentName)}</span></div>
+        <div class="info-row"><span class="info-label">ADMN. NO.</span><span class="info-val">: ${escapeHtml(admissionNo)}</span></div>
+        <div class="info-row"><span class="info-label">CLASS - SEC</span><span class="info-val">: ${escapeHtml(classSec)}</span></div>
+        <div class="info-row"><span class="info-label">FATHER'S NAME</span><span class="info-val">: ${escapeHtml(fatherName)}</span></div>
+        <div class="info-row"><span class="info-label">ROLL NO.</span><span class="info-val">: ${escapeHtml(rollNo)}</span></div>
+        <div class="info-row"><span class="info-label">MOTHER'S NAME</span><span class="info-val">: ${escapeHtml(motherName)}</span></div>
+      </div>
+
+      <div class="table-wrap">
+      <table class="scholastic">
+        <thead>
+          <tr class="top-grp">
+            <th class="part-hdr" style="width:148px;">PART-1<br/>SCHOLASTIC AREAS</th>
+            <th class="term-hdr" colspan="${examColumns.length + 4}">${escapeHtml(termName)}</th>
+          </tr>
+          <tr class="col-hdr">
+            <th class="subj-hdr">SUBJECTS</th>
+            ${examHeadersHtml}
+            <th><div class="v-hdr"><span>Marks Obtained</span></div></th>
+            <th><div class="v-hdr"><span>Max Marks</span></div></th>
+            <th><div class="v-hdr"><span>Percentage</span></div></th>
+            <th><div class="v-hdr"><span>Grade</span></div></th>
+          </tr>
+          <tr class="max-row">
+            <th style="text-align:left;">MAX MARKS</th>
+            ${totalExamMaxRow}
+            <th class="num">${escapeHtml(overall.total_max_marks || '—')}</th>
+            <th class="num">—</th>
+            <th class="num">100%</th>
+            <th class="num">${escapeHtml(gradeRangeLabel)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${scholasticRowsHtml}
+        </tbody>
+      </table>
+      </div>
+
+      <div class="totals-strip">
+        <span>TOTAL MARKS: ${escapeHtml(overall.total_obtained_marks)} / ${escapeHtml(overall.total_max_marks)}</span>
+        <span>PERCENTAGE: ${escapeHtml(Number(overall.percentage ?? 0).toFixed(1))}%</span>
+        ${reportCard.class_rank ? `<span>RANK: #${escapeHtml(reportCard.class_rank)}</span>` : ''}
+        <span>OVERALL GRADE: ${escapeHtml(overall.overall_grade || '—')}</span>
+      </div>
+
+      <div class="section-bar amber">Part 2: Co-Scholastic Areas</div>
+      <div class="part2-grid">
+        <div>${renderCoTable(coLeft, 'No co-scholastic subjects')}</div>
+        <div>${renderCoTable(coRight, '—')}</div>
+        <div class="att-grade-box">
+          <div class="att-block">
+            <div class="att-title">TOTAL ATTENDANCE</div>
+            <div style="font-weight:700;margin-bottom:2px;">${escapeHtml(termName)}</div>
+            <div style="font-size:12px;font-weight:800;">${escapeHtml(attendance.present_days)} / ${escapeHtml(attendance.total_working_days)} (${escapeHtml(Number(attendance.attendance_percentage ?? 0).toFixed(1))}%)</div>
+            <div style="font-size:9.5px;color:#4a5568;margin-top:1px;">Absent Days: ${escapeHtml(attendance.absent_days)}</div>
+          </div>
+          <div class="scale-block">
+            <div class="scale-title">GRADING SCALE</div>
+            <div class="scale-grid">
+              ${gradingScale
+                .map(
+                  (g) =>
+                    `<span>${escapeHtml(g.grade)}: ${escapeHtml(g.min_percentage)}–${escapeHtml(g.max_percentage)}</span>`
+                )
+                .join('')}
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="graph-section">
-      <div class="section-bar amber">Part 3: Performance Graph</div>
-      <div class="graph-box">
-        <svg viewBox="0 0 ${svgWidth} ${svgHeight}" width="100%" height="132" xmlns="http://www.w3.org/2000/svg">
-          ${gridLinesSvg}
-          <line x1="${padLeft}" y1="${padTop}" x2="${padLeft}" y2="${padTop + plotH}" stroke="#718096" stroke-width="1" />
-          <line x1="${padLeft}" y1="${padTop + plotH}" x2="${svgWidth - padRight}" y2="${padTop + plotH}" stroke="#718096" stroke-width="1" />
-          ${barsSvg}
-        </svg>
+      <div class="graph-section">
+        <div class="section-bar amber">Part 3: Performance Graph</div>
+        <div class="graph-extra-box">
+          <div class="graph-pane">
+            <svg viewBox="0 0 ${svgWidth} ${svgHeight}" width="100%" height="136" xmlns="http://www.w3.org/2000/svg">
+              ${gridLinesSvg}
+              <line x1="${padLeft}" y1="${padTop}" x2="${padLeft}" y2="${padTop + plotH}" stroke="#718096" stroke-width="1" />
+              <line x1="${padLeft}" y1="${padTop + plotH}" x2="${svgWidth - padRight}" y2="${padTop + plotH}" stroke="#718096" stroke-width="1" />
+              ${barsSvg}
+            </svg>
+          </div>
+          <div class="extra-pane">
+            <table class="extra-table">
+              <thead>
+                <tr><th colspan="2">Extra Co-Curriculum</th></tr>
+              </thead>
+              <tbody>
+                ${extraRowsHtml}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
 

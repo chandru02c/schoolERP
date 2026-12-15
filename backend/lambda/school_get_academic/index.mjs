@@ -7,7 +7,12 @@
  */
 
 import { dbQuery, dbExecute } from './db.mjs';
-import { validateOrg, extractOrgId } from './orgValidator.mjs';
+import {
+    validateOrg,
+    extractOrgId,
+    extractParentContext,
+    validateParentStudentAccess
+} from './orgValidator.mjs';
 
 const CORS_HEADERS = {
     'Content-Type': 'application/json',
@@ -90,6 +95,34 @@ export const handler = async (event) => {
         return respond(400, false, 'teacher_id is required');
     } else if (action === 'GET_STUDENT_TIMETABLE' && !studentId) {
         return respond(400, false, 'student_id is required');
+    }
+
+    // Parent authorization & published-only enforcement
+    const { isParent, parentId } = extractParentContext(event);
+    if (isParent) {
+        if (!parentId || parentId <= 0) {
+            return respond(403, false, 'Unauthorized: Parent identity is required.');
+        }
+
+        const studentScopedActions = [
+            'GET_STUDENT_RESULTS',
+            'GET_REPORT_CARDS',
+            'GET_STUDENT_TIMETABLE',
+            'GET_STUDENT_ACADEMIC_HISTORY'
+        ];
+        if (studentScopedActions.includes(action)) {
+            if (!studentId || Number(studentId) <= 0) {
+                return respond(400, false, 'student_id is required');
+            }
+            const allowed = await validateParentStudentAccess(dbExecute, orgId, parentId, Number(studentId));
+            if (!allowed) {
+                return respond(403, false, 'Unauthorized: Requested student is not assigned to this parent.');
+            }
+        }
+
+        if (action === 'GET_REPORT_CARDS' || action === 'GET_EXAMS') {
+            queryParams.published_only = 'true';
+        }
     }
 
     try {

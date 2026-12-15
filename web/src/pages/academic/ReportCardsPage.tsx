@@ -17,13 +17,15 @@ import {
   Tooltip,
   IconButton,
 } from '@mui/material';
-import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
-import PublishIcon from '@mui/icons-material/Publish';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import PrintIcon from '@mui/icons-material/Print';
-import DownloadIcon from '@mui/icons-material/Download';
-import RefreshIcon from '@mui/icons-material/Refresh';
-import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import {
+  AutoAwesome as AutoAwesomeIcon,
+  Publish as PublishIcon,
+  Visibility as VisibilityIcon,
+  Print as PrintIcon,
+  Download as DownloadIcon,
+  Refresh as RefreshIcon,
+  CheckCircle as CheckCircleIcon,
+} from '@mui/icons-material';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { AppDispatch, RootState } from '../../redux/store';

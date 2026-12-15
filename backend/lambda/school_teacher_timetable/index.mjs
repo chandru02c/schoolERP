@@ -13,6 +13,8 @@ import { dbExecute } from './db.mjs';
 import {
     validateOrg,
     extractOrgId,
+    extractParentContext,
+    validateParentStudentAccess,
     getActiveAcademicYear,
     validateTeacherClassAssignment,
     createStandardErrorResponse
@@ -71,7 +73,11 @@ export const handler = async (event) => {
         return orgValidation.response;
     }
 
-    const teacherId = Number(
+    const { isParent, parentId } = extractParentContext(event, body);
+    const requestedStudentId = Number(queryParams.student_id || queryParams.studentId || 0);
+    const isStudentView = isParent || Boolean(requestedStudentId) || queryParams.for_student === 'true' || queryParams.role === 'parent';
+
+    const teacherId = isStudentView ? 0 : Number(
         queryParams.teacher_id ||
         queryParams.teacherId ||
         headers['x-user-id'] ||
@@ -79,12 +85,24 @@ export const handler = async (event) => {
         0
     );
 
-    const classIdFilter = queryParams.class_id || queryParams.classId || queryParams.academic_set_id || null;
+    let classIdFilter = queryParams.class_id || queryParams.classId || queryParams.academic_set_id || null;
     const requestedDay = queryParams.day || null;
     const isTodayOnly = queryParams.today === 'true' || queryParams.action === 'TODAY_SCHEDULE';
 
-    if (!teacherId && !classIdFilter) {
-        return respond(400, false, 'teacher_id or class_id/academic_set_id is required.');
+    if (isParent) {
+        if (!parentId || parentId <= 0) {
+            return respond(403, false, 'Unauthorized: Parent identity is required.');
+        }
+        if (requestedStudentId > 0) {
+            const allowed = await validateParentStudentAccess(dbExecute, orgId, parentId, requestedStudentId);
+            if (!allowed) {
+                return respond(403, false, 'Unauthorized: Requested student is not assigned to this parent.');
+            }
+        }
+    }
+
+    if (!teacherId && !classIdFilter && !requestedStudentId) {
+        return respond(400, false, 'teacher_id, student_id, or class_id/academic_set_id is required.');
     }
 
     const workingDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -106,6 +124,22 @@ export const handler = async (event) => {
         }
 
         const academicYearId = Number(queryParams.academy_id || queryParams.academic_year_id || activeYear.academic_year_id);
+
+        // If student_id was provided, resolve their enrolled academic_set_id for the academic year
+        if (requestedStudentId > 0) {
+            const setRows = await dbExecute(
+                `SELECT se.academic_set_id
+                 FROM school.student_enrollment se
+                 WHERE se.org_id = $1 AND se.student_id = $2 AND se.academic_year_id = $3 AND se.is_deleted = FALSE
+                   AND UPPER(COALESCE(se.status, 'ENROLLED')) IN ('ACTIVE', 'ENROLLED')
+                 ORDER BY se.enrollment_date DESC, se.enrollment_id DESC
+                 LIMIT 1;`,
+                [orgId, requestedStudentId, academicYearId]
+            );
+            if (setRows && setRows.length > 0 && setRows[0].academic_set_id) {
+                classIdFilter = String(setRows[0].academic_set_id);
+            }
+        }
 
         let validatedAssignment = null;
         // Verify class assignment if classIdFilter and teacherId are both provided
@@ -151,6 +185,8 @@ export const handler = async (event) => {
             WHERE td.org_id = $1
               AND tm.academic_year_id = $2
               AND tm.is_active = TRUE
+              AND tm.is_deleted = FALSE
+              AND td.is_deleted = FALSE
         `;
         const ttParams = [orgId, academicYearId];
 
@@ -225,6 +261,14 @@ export const handler = async (event) => {
             return respond(200, true, 'Weekly timetable retrieved successfully.', {
                 today: effectiveToday,
                 todaySchedule: timetableByDay[effectiveToday] || [],
+                weeklyTimetable: timetableByDay
+            });
+        }
+
+        if (isStudentView) {
+            return respond(200, true, 'No configured timetable found for this class.', {
+                today: DAYS_OF_WEEK[new Date().getDay()] || 'Monday',
+                todaySchedule: [],
                 weeklyTimetable: timetableByDay
             });
         }

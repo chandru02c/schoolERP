@@ -251,7 +251,7 @@ const ViewStudentPage: React.FC = () => {
             <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 3, textAlign: { xs: 'center', sm: 'left' } }}>
               <Box sx={{ position: 'relative' }}>
                 <Avatar
-                  src={student.student_photo?.startsWith('http') ? student.student_photo : (student.student_photo ? `https://school-erp-documents-prod.s3.ap-south-1.amazonaws.com/${student.student_photo}` : undefined)}
+                  src={student.student_photo?.startsWith('http') ? student.student_photo : (student.student_photo ? `https://prod-school-data.s3.ap-south-1.amazonaws.com/${student.student_photo}` : undefined)}
                   sx={{
                     width: 96,
                     height: 96,

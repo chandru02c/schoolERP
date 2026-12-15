@@ -235,7 +235,7 @@ const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
   const getS3Url = (s3Key: string) => {
     if (!s3Key) return '#';
     if (s3Key.startsWith('http')) return s3Key;
-    const bucket = 'school-erp-documents-prod';
+    const bucket = 'prod-school-data';
     const region = 'ap-south-1';
     return `https://${bucket}.s3.${region}.amazonaws.com/${s3Key}`;
   };

@@ -36,11 +36,14 @@ export type ParentStackParamList = {
   ParentHome: undefined;
   ParentProfile: undefined;
   ParentStudents: undefined;
-  ParentStudentDetail: { studentId: number };
-  ParentAttendance: undefined;
+  ParentStudentDetail: { studentId: number | string };
+  ParentAttendance: { studentId?: number | string; student_id?: number | string; date?: string } | undefined;
+  ParentTimetable: { studentId?: number | string; student_id?: number | string } | undefined;
+  ParentCalendar: undefined;
   ParentAssignments: undefined;
-  ParentResults: undefined;
-  ParentFees: { studentId?: number; student_id?: number } | undefined;
+  ParentResults: { studentId?: number | string; student_id?: number | string; exam_id?: number | string; exam_name?: string } | undefined;
+  ParentReportCards: { studentId?: number | string; student_id?: number | string; term_id?: number | string; report_card_id?: number | string } | undefined;
+  ParentFees: { studentId?: number | string; student_id?: number | string; payment_id?: number | string } | undefined;
   ParentNotifications: undefined;
   ParentEvents: undefined;
 };

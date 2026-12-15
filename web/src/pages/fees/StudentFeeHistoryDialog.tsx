@@ -82,7 +82,7 @@ export const StudentFeeHistoryDialog: React.FC<StudentFeeHistoryDialogProps> = (
     if (url) return url;
     if (!s3Key) return '';
     if (s3Key.startsWith('http')) return s3Key;
-    return `https://school-erp-documents-prod.s3.ap-south-1.amazonaws.com/${s3Key}`;
+    return `https://prod-school-data.s3.ap-south-1.amazonaws.com/${s3Key}`;
   };
 
   return (

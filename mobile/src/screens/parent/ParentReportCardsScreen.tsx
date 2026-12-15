@@ -19,10 +19,21 @@ import { exportOrShareReportCard } from '../../utils/reportCardHtml';
 import { colors } from '../../theme';
 import { useBackToHome } from '../../hooks/useBackToHome';
 
-export const ParentReportCardsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const ParentReportCardsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Parent');
-  const { childrenList, selectedChild, setSelectedChild } = useUser();
+  const { childrenList, selectedChild, setSelectedChild, selectStudentById } = useUser();
   const { activeYear } = useAcademic();
+
+  const routeStudentId = route?.params?.student_id || route?.params?.studentId;
+  const routeTermId = route?.params?.term_id;
+  const routeReportCardId = route?.params?.report_card_id;
+
+  useEffect(() => {
+    if (routeStudentId) {
+      selectStudentById(routeStudentId);
+    }
+  }, [routeStudentId, selectStudentById]);
+
   const activeStudent = selectedChild || childrenList[0];
 
   const [reportCards, setReportCards] = useState<ReportCardItem[]>([]);
@@ -33,7 +44,9 @@ export const ParentReportCardsScreen: React.FC<{ navigation: any }> = ({ navigat
 
   const loadReportCards = useCallback(async () => {
     if (!activeStudent) {
+      setReportCards([]);
       setIsLoading(false);
+      setRefreshing(false);
       return;
     }
     try {
@@ -41,9 +54,17 @@ export const ParentReportCardsScreen: React.FC<{ navigation: any }> = ({ navigat
         activeStudent.student_id,
         activeYear?.academic_year_id
       );
-      setReportCards(
-        (list || []).filter((rc) => rc.is_published || rc.status === 'PUBLISHED')
-      );
+      const published = (list || []).filter((rc) => rc.is_published === true && rc.status === 'PUBLISHED');
+      setReportCards(published);
+
+      if (routeReportCardId || routeTermId) {
+        const match =
+          (routeReportCardId && published.find((rc) => Number(rc.report_card_id) === Number(routeReportCardId))) ||
+          (routeTermId && published.find((rc) => Number(rc.term_id) === Number(routeTermId)));
+        if (match) {
+          setSelectedCard(match);
+        }
+      }
     } catch (err) {
       console.warn('[ParentReportCardsScreen] Failed loading report cards:', err);
       setReportCards([]);
@@ -51,9 +72,11 @@ export const ParentReportCardsScreen: React.FC<{ navigation: any }> = ({ navigat
       setIsLoading(false);
       setRefreshing(false);
     }
-  }, [activeStudent, activeYear?.academic_year_id]);
+  }, [activeStudent?.student_id, activeYear?.academic_year_id, routeReportCardId, routeTermId]);
 
   useEffect(() => {
+    setSelectedCard(null);
+    setReportCards([]);
     setIsLoading(true);
     loadReportCards();
   }, [loadReportCards]);

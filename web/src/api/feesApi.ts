@@ -241,7 +241,7 @@ export const feesApi = {
 
     return {
       s3_key: presignedRes.data.s3Key,
-      file_url: presignedRes.data.fileUrl || `https://school-erp-documents-prod.s3.ap-south-1.amazonaws.com/${presignedRes.data.s3Key}`,
+      file_url: presignedRes.data.fileUrl || `https://prod-school-data.s3.ap-south-1.amazonaws.com/${presignedRes.data.s3Key}`,
       file_name: file.name,
     };
   },

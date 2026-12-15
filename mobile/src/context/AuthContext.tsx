@@ -155,6 +155,30 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           notificationService.registerDeviceTokenWithBackend(savedSession).catch((err) => {
             console.warn('[AuthProvider] FCM registration warning on restore:', err?.message);
           });
+
+          // Refresh parent's assigned students from backend so updated mappings reflect immediately
+          if (savedSession.user_type === USER_ROLES.PARENT) {
+            const parentId = (savedSession as ParentUser).parent_id || savedSession.user_id || savedSession.id;
+            if (parentId && savedSession.org_id) {
+              authService
+                .getProfile('parent', parentId, savedSession.org_id)
+                .then((profile) => {
+                  if (profile && Array.isArray(profile.children)) {
+                    setUser((prev) => {
+                      if (!prev || prev.user_type !== USER_ROLES.PARENT) return prev;
+                      const updated: ParentUser = {
+                        ...prev,
+                        students: profile.children,
+                        mapped_student_ids: profile.children.map((c: any) => Number(c.student_id || c.id)).filter((n: number) => n > 0),
+                      };
+                      storage.saveUserSession(updated);
+                      return updated;
+                    });
+                  }
+                })
+                .catch(() => {});
+            }
+          }
         }
       } catch (e) {
         console.warn('[AuthProvider] Restore session error:', e);
@@ -272,6 +296,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           fullUser = {
             id: String(data.id || data.user_id || '2'),
             user_id: String(data.id || data.user_id || '2'),
+            parent_id: String(data.parent_id || data.id || data.user_id || '2'),
             user_type: USER_ROLES.PARENT,
             org_id: data.org_id,
             organization: orgDetails,

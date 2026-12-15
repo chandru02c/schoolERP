@@ -11,6 +11,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   StyleSheet,
   View,
@@ -26,10 +27,12 @@ import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { colors } from '../../theme';
 import { useBackToHome } from '../../hooks/useBackToHome';
 import { useNotifications } from '../../context/NotificationContext';
+import { useUser } from '../../context/UserContext';
 
 export const ParentNotificationScreen = ({ navigation }: any) => {
   const goHome = useBackToHome(navigation, 'Parent');
   const { fetchNotifications: refreshGlobalBadge } = useNotifications();
+  const { selectStudentById } = useUser();
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -53,6 +56,12 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
     loadNotifications();
   }, [loadNotifications]);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadNotifications();
+    }, [loadNotifications])
+  );
+
   const onRefresh = () => {
     setRefreshing(true);
     loadNotifications();
@@ -73,57 +82,29 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
   const handleNotificationPress = async (item: NotificationItem) => {
     await handleMarkAsRead(item.id);
 
-    // Deep navigation based on notification type and metadata
-    const notifType = (item.notification_type || item.type || '').toUpperCase();
-    const targetScreen = item.metadata?.screen || item.link;
+    const rawStudentId = item.metadata?.student_id || item.metadata?.studentId;
+    if (rawStudentId) {
+      selectStudentById(rawStudentId);
+    }
 
-    if (
-      targetScreen === 'ParentAttendance' ||
-      notifType.includes('ABSENT') ||
-      notifType.includes('ATTEND') ||
-      item.type === 'attendance'
-    ) {
-      navigation.navigate('ParentAttendance', {
-        student_id: item.metadata?.student_id,
-        date: item.metadata?.attendance_date,
-      });
-    } else if (
-      targetScreen === 'ParentReportCards' ||
-      notifType.includes('REPORT_CARD')
-    ) {
-      navigation.navigate('ParentReportCards', {
-        term_id: item.metadata?.term_id,
-        student_id: item.metadata?.student_id,
-      });
-    } else if (
-      targetScreen === 'ParentResults' ||
-      notifType.includes('MARK') ||
-      notifType.includes('RESULT') ||
-      notifType.includes('EXAM') ||
-      item.type === 'result'
-    ) {
-      navigation.navigate('ParentResults', {
-        exam_id: item.metadata?.exam_id,
-      });
-    } else if (
-      targetScreen === 'ParentAssignments' ||
-      notifType.includes('ASSIGN') ||
-      item.type === 'assignment'
-    ) {
-      navigation.navigate('ParentAssignments');
-    } else if (
-      targetScreen === 'ParentFees' ||
-      notifType.includes('FEE') ||
-      item.category === 'FEE'
-    ) {
-      navigation.navigate('ParentFees', {
-        studentId: item.metadata?.student_id,
-      });
-    } else if (
-      targetScreen === 'ParentEvents' ||
-      notifType.includes('EVENT') ||
-      item.type === 'event'
-    ) {
+    const mergedData = {
+      ...(item.metadata || {}),
+      notification_type: item.notification_type || item.type || item.metadata?.notification_type,
+      category: item.category || item.metadata?.category,
+      screen: item.metadata?.screen || item.link,
+      student_id: rawStudentId,
+    };
+
+    const resolved = notificationService.resolveNavigationTarget(mergedData, false);
+    if (resolved?.screen) {
+      navigation.navigate(resolved.screen, resolved.params);
+      return;
+    }
+
+    const targetScreen = mergedData.screen;
+    if (targetScreen === 'ParentAssignments' || (mergedData.notification_type || '').toUpperCase().includes('ASSIGN')) {
+      navigation.navigate('ParentAssignments', { student_id: rawStudentId });
+    } else if (targetScreen === 'ParentEvents' || (mergedData.notification_type || '').toUpperCase().includes('EVENT')) {
       navigation.navigate('ParentEvents');
     }
   };

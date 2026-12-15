@@ -53,6 +53,14 @@ const STORAGE_KEY_NOTIFS = '@school_erp_notifications';
 const STORAGE_KEY_TOKEN = '@school_erp_fcm_token';
 const STORAGE_KEY_LAST_SYNC = '@school_erp_notifs_last_sync';
 
+const isPlaceholderPushToken = (token?: string | null): boolean =>
+  !token || typeof token !== 'string' || token.includes('[dev_') || token.trim().length === 0;
+
+const getEasProjectId = (): string =>
+  Constants?.expoConfig?.extra?.eas?.projectId ??
+  Constants?.easConfig?.projectId ??
+  'f4180733-1200-49bd-b75a-0a65a7dd443d';
+
 export const notificationService = {
   /**
    * Initializes notification channel for Android (required for FCM push delivery)
@@ -77,16 +85,23 @@ export const notificationService = {
   },
 
   /**
-   * Register for push notifications via FCM / Expo Notifications.
-   * Priority: Expo Push Token (which routes to FCM for physical devices) -> Native FCM token -> Resilient fallback.
+   * Register for push notifications via Expo Notifications / native FCM.
+   * Priority: Expo Push Token (routed to FCM v1 for physical Android APKs) -> Native FCM token.
    */
   async registerForPushNotifications(): Promise<string | null> {
     try {
       if (Platform.OS === 'web') return null;
 
+      // Android 8+ requires creating the channel before acquiring or displaying notifications
       await this.setupNotificationChannel();
 
-      // Check and request runtime permissions
+      // Purge any legacy placeholder [dev_...] token so real physical tokens are acquired cleanly
+      const cached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+      if (cached && isPlaceholderPushToken(cached)) {
+        await storage.removeItem(STORAGE_KEY_TOKEN);
+      }
+
+      // Check and request runtime permissions (triggers POST_NOTIFICATIONS prompt on Android 13+)
       let finalStatus: string = 'undetermined';
       try {
         const { status: existingStatus } = await Notifications.getPermissionsAsync();
@@ -103,76 +118,65 @@ export const notificationService = {
       console.log('[NotificationService] Push notification permission status:', finalStatus);
 
       let token: string | null = null;
+      const projectId = getEasProjectId();
 
-      // 1. First priority: Obtain Expo Push Token (which is natively routed to FCM for physical devices)
-      const projectId =
-        Constants?.expoConfig?.extra?.eas?.projectId ??
-        Constants?.easConfig?.projectId ??
-        'f4180733-1200-49bd-b75a-0a65a7dd443d';
-
+      // 1. First priority: Obtain Expo Push Token (routes to FCM v1 for physical devices)
       try {
-        const expoTokenData = await Notifications.getExpoPushTokenAsync({
-          projectId,
-        });
-        if (expoTokenData?.data) {
+        const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+        if (expoTokenData?.data && !isPlaceholderPushToken(expoTokenData.data)) {
           token = String(expoTokenData.data);
-          console.log('[NotificationService] Acquired Expo Push Token with projectId:', token);
+          console.log('[NotificationService] Acquired Expo Push Token with projectId.');
         }
       } catch (expoErr: any) {
-        console.log('[NotificationService] Expo push token with projectId error, trying fallback:', expoErr?.message);
+        console.warn('[NotificationService] Expo push token with projectId failed:', expoErr?.message);
         try {
           const fallbackExpoData = await Notifications.getExpoPushTokenAsync();
-          if (fallbackExpoData?.data) {
+          if (fallbackExpoData?.data && !isPlaceholderPushToken(fallbackExpoData.data)) {
             token = String(fallbackExpoData.data);
-            console.log('[NotificationService] Acquired fallback Expo Push Token:', token);
+            console.log('[NotificationService] Acquired fallback Expo Push Token.');
           }
         } catch (fbErr: any) {
-          console.log('[NotificationService] Fallback Expo push token error:', fbErr?.message);
+          console.warn('[NotificationService] Fallback Expo push token failed:', fbErr?.message);
         }
       }
 
-      // 2. Second priority: Obtain Native device push token (FCM token using google-services.json)
+      // 2. Second priority: Native device push token (raw FCM token via google-services.json)
       if (!token) {
         try {
           const devicePushToken = await Notifications.getDevicePushTokenAsync();
-          if (devicePushToken?.data) {
+          if (devicePushToken?.data && !isPlaceholderPushToken(String(devicePushToken.data))) {
             token = String(devicePushToken.data);
-            console.log('[NotificationService] Acquired native device push token (FCM):', token);
+            console.log('[NotificationService] Acquired native FCM device push token.');
           }
         } catch (fcmErr: any) {
-          console.log('[NotificationService] Native device push token error:', fcmErr?.message);
+          console.warn('[NotificationService] Native device push token failed:', fcmErr?.message);
         }
       }
 
-      // 3. Resilient fallback: If offline or permissions pending, maintain a persistent unique device token
-      // so device_tokens table is NEVER left empty and user session can be correlated.
+      // 3. Fallback only to a previously verified real token (never generate fake dev_ tokens)
       if (!token) {
-        const cached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
-        if (cached) {
-          token = cached;
-          console.log('[NotificationService] Reusing previously cached device token:', token);
-        } else {
-          token = `ExponentPushToken[dev_${Platform.OS}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}]`;
-          console.log('[NotificationService] Generated resilient device push token:', token);
+        const validCached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+        if (validCached && !isPlaceholderPushToken(validCached)) {
+          token = validCached;
         }
       }
 
-      if (token) {
+      if (token && !isPlaceholderPushToken(token)) {
         await storage.setItem(STORAGE_KEY_TOKEN, token);
+        return token;
       }
 
-      return token;
+      console.warn('[NotificationService] No valid push token acquired; verify Firebase/Play Services and notification permission.');
+      return null;
     } catch (err: any) {
       console.warn('[NotificationService] Push registration exception:', err?.message);
-      const fallbackToken = `ExponentPushToken[dev_${Platform.OS}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}]`;
-      await storage.setItem(STORAGE_KEY_TOKEN, fallbackToken);
-      return fallbackToken;
+      return null;
     }
   },
 
   /**
    * Registers or updates device token in backend database for the logged-in user.
-   * Supports both Teacher and Parent users with automatic retry.
+   * Always fetches the live device/Expo push token first so physical devices never retain stale tokens.
    */
   async registerDeviceTokenWithBackend(userParam?: any, retryCount = 0): Promise<boolean> {
     try {
@@ -183,17 +187,32 @@ export const notificationService = {
         return false;
       }
 
-      const fcmToken = (await storage.getItem<string>(STORAGE_KEY_TOKEN)) || (await this.registerForPushNotifications());
+      const liveToken = await this.registerForPushNotifications();
+      const cachedToken = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+      const fcmToken = !isPlaceholderPushToken(liveToken)
+        ? liveToken
+        : !isPlaceholderPushToken(cachedToken)
+        ? cachedToken
+        : null;
+
       if (!fcmToken) {
-        console.warn('[NotificationService] Unable to resolve device token for user:', user?.id);
+        console.warn(`[NotificationService] Unable to resolve valid device token for user ${user?.id} (attempt ${retryCount + 1}).`);
+        if (retryCount < 2) {
+          setTimeout(() => {
+            this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
+          }, 2500);
+        }
         return false;
       }
 
       const savedOrgId = await storage.getItem<string>('@school_erp_org_id');
       const orgId = Number(user.org_id || savedOrgId || APP_CONFIG.defaultOrgId || 1001);
-      const rawUserId = user.teacher_id || user.id || user.user_id || user.parent_id;
-      const userId = Number(rawUserId || 0);
       const roleType = String(user.user_type || user.role || 'PARENT').toUpperCase();
+      const rawUserId =
+        roleType === 'PARENT'
+          ? user.parent_id || user.user_id || user.id
+          : user.teacher_id || user.id || user.user_id;
+      const userId = Number(rawUserId || 0);
 
       if (!userId || userId <= 0) {
         console.warn('[NotificationService] Invalid userId for token registration:', { rawUserId, user });
@@ -207,8 +226,10 @@ export const notificationService = {
         role_type: roleType,
         fcm_token: fcmToken,
         device_type: Platform.OS.toUpperCase(),
-        device_model: Platform.select({ ios: 'Apple Device', android: 'Android Device', default: 'Mobile Device' }),
-        app_version: '1.0.0',
+        device_model:
+          Constants?.deviceName ||
+          Platform.select({ ios: 'Apple Device', android: 'Android Device', default: 'Mobile Device' }),
+        app_version: Constants?.expoConfig?.version || '1.0.0',
       };
 
       console.log('[NotificationService] Registering device token with backend:', {
@@ -230,7 +251,7 @@ export const notificationService = {
       return isSuccess;
     } catch (err: any) {
       console.warn(`[NotificationService] Error registering device token (attempt ${retryCount + 1}):`, err?.message);
-      // Auto-retry once after 2.5 seconds if network or gateway was temporarily unavailable
+      // Auto-retry up to 2 times if network or gateway was temporarily unavailable
       if (retryCount < 2) {
         setTimeout(() => {
           this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
@@ -246,37 +267,70 @@ export const notificationService = {
    * - Foreground reception
    * - Notification interaction / tap
    */
-  initNotificationListeners(navigationRef?: any): void {
+  initNotificationListeners(
+    navigationRef?: any,
+    handlers?: {
+      onReceive?: () => void;
+      onTap?: (data: Record<string, any>) => void;
+    }
+  ): () => void {
+    const subs: Array<{ remove: () => void }> = [];
     try {
-      // 1. Listen for token refreshes
-      Notifications.addPushTokenListener((tokenData) => {
-        if (tokenData?.data) {
-          console.log('[NotificationService] Push token refreshed by OS:', tokenData.data);
-          storage.setItem(STORAGE_KEY_TOKEN, tokenData.data);
-          this.registerDeviceTokenWithBackend();
-        }
-      });
+      // 1. Listen for OS push token refreshes
+      subs.push(
+        Notifications.addPushTokenListener(async (tokenData) => {
+          if (tokenData?.data && !isPlaceholderPushToken(String(tokenData.data))) {
+            let nextToken = String(tokenData.data);
+            try {
+              const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId: getEasProjectId() });
+              if (expoTokenData?.data && !isPlaceholderPushToken(expoTokenData.data)) {
+                nextToken = String(expoTokenData.data);
+              }
+            } catch {
+              // Keep native token from tokenData.data if Expo token exchange is unavailable
+            }
+            console.log('[NotificationService] Push token refreshed by OS.');
+            await storage.setItem(STORAGE_KEY_TOKEN, nextToken);
+            this.registerDeviceTokenWithBackend().catch(() => {});
+          }
+        })
+      );
 
       // 2. Foreground notification listener
-      Notifications.addNotificationReceivedListener((notification) => {
-        console.log('[NotificationService] Foreground notification received:', notification.request.content?.title);
-      });
+      subs.push(
+        Notifications.addNotificationReceivedListener((notification) => {
+          console.log('[NotificationService] Foreground notification received:', notification.request.content?.title);
+          handlers?.onReceive?.();
+        })
+      );
 
       // 3. User interaction listener (tapping on notification)
-      Notifications.addNotificationResponseReceivedListener((response) => {
-        try {
-          const data = response.notification.request.content.data;
-          console.log('[NotificationService] Notification tapped, payload:', data);
-          if (navigationRef && data?.screen) {
-            navigationRef.navigate(data.screen, data);
+      subs.push(
+        Notifications.addNotificationResponseReceivedListener((response) => {
+          try {
+            const data = (response.notification.request.content.data || {}) as Record<string, any>;
+            console.log('[NotificationService] Notification tapped, payload:', data);
+            if (handlers?.onTap) {
+              handlers.onTap(data);
+            } else if (navigationRef?.isReady?.() && data?.screen) {
+              navigationRef.navigate(data.screen, data);
+            }
+          } catch (navErr) {
+            console.warn('[NotificationService] Tap navigation error:', navErr);
           }
-        } catch (navErr) {
-          console.warn('[NotificationService] Tap navigation error:', navErr);
-        }
-      });
+        })
+      );
     } catch (listenerErr: any) {
       console.warn('[NotificationService] Listener initialization error:', listenerErr?.message);
     }
+
+    return () => {
+      subs.forEach((s) => {
+        try {
+          s.remove();
+        } catch {}
+      });
+    };
   },
 
   /**
@@ -355,7 +409,10 @@ export const notificationService = {
   async getNotifications(options: { since_timestamp?: string | null; limit?: number } = {}): Promise<NotificationListResponse> {
     const session = await storage.getUserSession<any>();
     const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const userId = session?.id || session?.user_id || session?.teacher_id || 1;
+    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
+    const userId = isParent
+      ? session?.parent_id || session?.user_id || session?.id || 1
+      : session?.teacher_id || session?.id || session?.user_id || 1;
     const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${userId}`;
 
     try {
@@ -418,7 +475,10 @@ export const notificationService = {
   async markAsRead(notificationId: string | number): Promise<void> {
     const session = await storage.getUserSession<any>();
     const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const userId = session?.id || session?.user_id || session?.teacher_id || 1;
+    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
+    const userId = isParent
+      ? session?.parent_id || session?.user_id || session?.id || 1
+      : session?.teacher_id || session?.id || session?.user_id || 1;
 
     try {
       await api.post(
@@ -453,7 +513,10 @@ export const notificationService = {
   async markAllAsRead(): Promise<void> {
     const session = await storage.getUserSession<any>();
     const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const userId = session?.id || session?.user_id || session?.teacher_id || 1;
+    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
+    const userId = isParent
+      ? session?.parent_id || session?.user_id || session?.id || 1
+      : session?.teacher_id || session?.id || session?.user_id || 1;
 
     try {
       await api.post(
@@ -524,7 +587,60 @@ export const notificationService = {
       return isTeacher ? null : 'ParentFees';
     }
 
+    if (notifType.includes('TIMETABLE')) {
+      return isTeacher ? 'TeacherTimetable' : 'ParentTimetable';
+    }
+
     return null;
+  },
+
+  /**
+   * Resolves target screen and route params for push/in-app notification tap.
+   */
+  resolveNavigationTarget(
+    rawData: Record<string, any>,
+    isTeacher: boolean
+  ): { screen: string | null; params: Record<string, any> } {
+    const notifType = String(rawData?.notification_type || rawData?.type || '').toUpperCase();
+    const explicitScreen = rawData?.screen || rawData?.link || null;
+    const studentId = rawData?.student_id || rawData?.studentId;
+
+    const params: Record<string, any> = {};
+    if (studentId) {
+      params.student_id = Number(studentId) || studentId;
+      params.studentId = Number(studentId) || studentId;
+    }
+    if (rawData?.exam_id) params.exam_id = Number(rawData.exam_id) || rawData.exam_id;
+    if (rawData?.exam_name) params.exam_name = rawData.exam_name;
+    if (rawData?.term_id) params.term_id = Number(rawData.term_id) || rawData.term_id;
+    if (rawData?.report_card_id) params.report_card_id = Number(rawData.report_card_id) || rawData.report_card_id;
+    if (rawData?.payment_id) params.payment_id = Number(rawData.payment_id) || rawData.payment_id;
+    if (rawData?.attendance_date) params.date = rawData.attendance_date;
+
+    let screen = explicitScreen;
+    if (screen === 'ParentMarks') {
+      screen = 'ParentResults';
+    }
+
+    if (!screen) {
+      if (notifType.includes('ABSENT') || notifType.includes('ATTEND')) {
+        screen = isTeacher ? 'TeacherAttendance' : 'ParentAttendance';
+      } else if (notifType.includes('REPORT_CARD')) {
+        screen = isTeacher ? 'TeacherResults' : 'ParentReportCards';
+      } else if (notifType.includes('MARK') || notifType.includes('EXAM') || notifType.includes('RESULT')) {
+        screen = isTeacher ? 'TeacherResults' : 'ParentResults';
+      } else if (notifType.includes('FEE')) {
+        screen = isTeacher ? null : 'ParentFees';
+      } else if (notifType.includes('TIMETABLE')) {
+        screen = isTeacher ? 'TeacherTimetable' : 'ParentTimetable';
+      } else if (notifType.includes('LEAVE')) {
+        screen = isTeacher ? 'TeacherLeave' : 'ParentLeave';
+      } else if (notifType.includes('EVENT') || notifType.includes('CALENDAR')) {
+        screen = isTeacher ? 'TeacherCalendar' : 'ParentCalendar';
+      }
+    }
+
+    return { screen, params };
   },
 };
 
