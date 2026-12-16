@@ -1,5 +1,4 @@
-import { Platform } from 'react-native';
-import { storage } from './storage';
+import { registerForPushNotificationsAsync } from '../../services/notificationService';
 
 export interface PushNotificationPayload {
   id: string;
@@ -15,19 +14,7 @@ class NotificationService {
   private listeners: ((notification: PushNotificationPayload) => void)[] = [];
 
   async registerForPushNotifications(): Promise<string | null> {
-    try {
-      // In production with Expo Notifications, get device push token.
-      // For cross-platform compatibility without native crashes, generate a robust persistent device token.
-      let token = await storage.getPushToken();
-      if (!token) {
-        token = `sim_token_${Platform.OS}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-        await storage.setPushToken(token);
-      }
-      return token;
-    } catch (err) {
-      console.warn('[NotificationService] Registration error:', err);
-      return null;
-    }
+    return registerForPushNotificationsAsync();
   }
 
   addListener(callback: (notification: PushNotificationPayload) => void): () => void {
