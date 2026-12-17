@@ -25,3 +25,6 @@ Thumbs.db
 # IDE files
 .vscode/
 .idea/
+
+# Firebase Admin SDK credentials
+*firebase-adminsdk*.json

@@ -45,6 +45,8 @@ const STORAGE_KEY_NOTIFS = '@school_erp_notifications';
 const STORAGE_KEY_TOKEN = '@school_erp_fcm_token';
 const STORAGE_KEY_LAST_SYNC = '@school_erp_notifs_last_sync';
 
+let inFlightPushRegistration: Promise<string | null> | null = null;
+
 const isDummyPushToken = (token?: string | null): boolean =>
   !token ||
   typeof token !== 'string' ||
@@ -56,7 +58,7 @@ const isDummyPushToken = (token?: string | null): boolean =>
 /**
  * Registers the physical device for Expo push notifications and returns the real ExponentPushToken[...].
  */
-export async function registerForPushNotificationsAsync(): Promise<string | null> {
+async function performPushNotificationRegistration(): Promise<string | null> {
   if (Platform.OS === 'web') return null;
 
   // Purge any legacy fake token cached by earlier builds
@@ -72,6 +74,8 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#163B88',
       sound: 'default',
+      enableVibrate: true,
+      showBadge: true,
     });
   }
 
@@ -116,6 +120,15 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     Alert.alert('Push Notification Error', errMsg);
     return null;
   }
+}
+
+export async function registerForPushNotificationsAsync(): Promise<string | null> {
+  if (!inFlightPushRegistration) {
+    inFlightPushRegistration = performPushNotificationRegistration().finally(() => {
+      inFlightPushRegistration = null;
+    });
+  }
+  return inFlightPushRegistration;
 }
 
 export const notificationService = {
