@@ -250,29 +250,34 @@ export const ParentResultScreen: React.FC<{ navigation: any; route?: any }> = ({
                   onPress={() => setExpandedExam(isExpanded ? null : examKey)}
                   activeOpacity={0.8}
                 >
-                  <View style={styles.examHeaderLeft}>
-                    <View style={styles.examIconBg}>
-                      <Ionicons name="document-text" size={20} color={colors.primary} />
-                    </View>
-                    <View>
-                      <Text style={styles.examName}>{exam.exam_name}</Text>
-                      <Text style={styles.examDate}>
-                        {exam.term_name ? `${exam.term_name} • ` : ''}
-                        {exam.exam_date ? `Conducted on: ${exam.exam_date}` : ''}
-                      </Text>
-                    </View>
+                  <View style={styles.examIconBg}>
+                    <Ionicons name="document-text" size={20} color={colors.primary} />
                   </View>
 
-                  <View style={styles.examHeaderRight}>
-                    <View style={styles.badgeWrapper}>
-                      <Text style={styles.gradeBadge}>Grade {exam.grade}</Text>
+                  <View style={styles.examHeaderBody}>
+                    <View style={styles.examTitleRow}>
+                      <Text style={styles.examName} numberOfLines={2}>
+                        {exam.exam_name}
+                      </Text>
+                      <View style={styles.examHeaderRight}>
+                        <View style={styles.badgeWrapper}>
+                          <Text style={styles.gradeBadge}>Grade {exam.grade}</Text>
+                        </View>
+                        <Ionicons
+                          name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                          size={20}
+                          color={colors.textSecondary}
+                          style={{ marginLeft: 6 }}
+                        />
+                      </View>
                     </View>
-                    <Ionicons
-                      name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                      size={20}
-                      color={colors.textSecondary}
-                      style={{ marginLeft: 6 }}
-                    />
+
+                    {(exam.term_name || exam.exam_date) ? (
+                      <Text style={styles.examDate}>
+                        {exam.term_name ? `${exam.term_name}${exam.exam_date ? ' • ' : ''}` : ''}
+                        {exam.exam_date ? `Conducted on: ${exam.exam_date}` : ''}
+                      </Text>
+                    ) : null}
                   </View>
                 </TouchableOpacity>
 
@@ -507,14 +512,18 @@ const styles = StyleSheet.create({
   },
   examHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    alignItems: 'flex-start',
     padding: 14,
   },
-  examHeaderLeft: {
+  examHeaderBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  examTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
+    justifyContent: 'space-between',
+    gap: 8,
   },
   examIconBg: {
     width: 40,
@@ -524,8 +533,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
+    marginTop: 2,
   },
   examName: {
+    flex: 1,
     fontSize: 15,
     fontWeight: '700',
     color: colors.textDark,
@@ -533,11 +544,13 @@ const styles = StyleSheet.create({
   examDate: {
     fontSize: 11,
     color: colors.textSecondary,
-    marginTop: 2,
+    marginTop: 4,
+    lineHeight: 16,
   },
   examHeaderRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
   },
   badgeWrapper: {
     backgroundColor: '#DCFCE7',

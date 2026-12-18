@@ -6,7 +6,7 @@
  * - Parent: student master records mapped to parent
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, ReactNode } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from './AuthContext';
 import { teacherService } from '../services/teacherService';
@@ -98,6 +98,13 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [assignedClasses, setAssignedClasses] = useState<AssignedClassItem[]>([]);
   const [selectedClass, setSelectedClassState] = useState<AssignedClassItem | null>(null);
 
+  const userRef = useRef(user);
+  userRef.current = user;
+  const childrenListRef = useRef(childrenList);
+  childrenListRef.current = childrenList;
+  const selectedChildRef = useRef(selectedChild);
+  selectedChildRef.current = selectedChild;
+
   // Load real Teacher assigned classes
   const refreshClasses = useCallback(async () => {
     if (!isAuthenticated || user?.user_type !== 'TEACHER') return;
@@ -170,15 +177,15 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Load real Parent children (strictly assigned students only)
   const refreshChildren = useCallback(async (forceRemote = false) => {
-    if (!isAuthenticated || user?.user_type !== 'PARENT') return;
+    const currentUser = userRef.current as any;
+    if (!isAuthenticated || currentUser?.user_type !== 'PARENT') return;
     try {
-      const parentUser = user as any;
-      let rawStudents: any[] = Array.isArray(parentUser.students) ? parentUser.students : [];
+      let rawStudents: any[] = Array.isArray(currentUser.students) ? currentUser.students : [];
 
       if (forceRemote || rawStudents.length === 0) {
-        const parentId = parentUser.parent_id || parentUser.user_id || parentUser.id;
-        if (parentId && parentUser.org_id) {
-          const profile = await authService.getProfile('parent', parentId, parentUser.org_id);
+        const parentId = currentUser.parent_id || currentUser.user_id || currentUser.id;
+        if (parentId && currentUser.org_id) {
+          const profile = await authService.getProfile('parent', parentId, currentUser.org_id);
           if (profile && Array.isArray(profile.children)) {
             rawStudents = profile.children;
           }
@@ -203,7 +210,7 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } catch (err) {
       console.warn('[UserContext] Failed to load parent children:', err);
     }
-  }, [isAuthenticated, user]);
+  }, [isAuthenticated, user?.user_type, user?.id, (user as any)?.parent_id, user?.org_id]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -221,7 +228,9 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [isAuthenticated, user?.user_type, refreshClasses, refreshChildren]);
 
   const setSelectedChild = useCallback((child: StudentChild) => {
+    const isSameChild = String(selectedChildRef.current?.student_id || '') === String(child.student_id);
     setSelectedChildState(child);
+    if (isSameChild) return;
     storage.setActiveStudentId(child.student_id);
     updateUserProfile({
       activeStudent: child as any,
@@ -231,14 +240,16 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const selectStudentById = useCallback(
     (studentId: number | string): StudentChild | null => {
       if (!studentId) return null;
-      const found = childrenList.find((c) => String(c.student_id) === String(studentId));
+      const found = childrenListRef.current.find((c) => String(c.student_id) === String(studentId));
       if (found) {
-        setSelectedChild(found);
+        if (String(selectedChildRef.current?.student_id || '') !== String(found.student_id)) {
+          setSelectedChild(found);
+        }
         return found;
       }
       return null;
     },
-    [childrenList, setSelectedChild]
+    [setSelectedChild]
   );
 
   const setSelectedClass = useCallback((classItem: AssignedClassItem) => {
@@ -294,22 +305,37 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     [updateUserProfile]
   );
 
+  const contextValue = useMemo(
+    () => ({
+      selectedChild,
+      childrenList,
+      setSelectedChild,
+      selectStudentById,
+      selectedClass,
+      assignedClasses,
+      setSelectedClass,
+      pickProfileImage,
+      updateProfileDetails,
+      refreshClasses,
+      refreshChildren,
+    }),
+    [
+      selectedChild,
+      childrenList,
+      setSelectedChild,
+      selectStudentById,
+      selectedClass,
+      assignedClasses,
+      setSelectedClass,
+      pickProfileImage,
+      updateProfileDetails,
+      refreshClasses,
+      refreshChildren,
+    ]
+  );
+
   return (
-    <UserContext.Provider
-      value={{
-        selectedChild,
-        childrenList,
-        setSelectedChild,
-        selectStudentById,
-        selectedClass,
-        assignedClasses,
-        setSelectedClass,
-        pickProfileImage,
-        updateProfileDetails,
-        refreshClasses,
-        refreshChildren,
-      }}
-    >
+    <UserContext.Provider value={contextValue}>
       {children}
     </UserContext.Provider>
   );

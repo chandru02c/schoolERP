@@ -18,7 +18,7 @@ export const RoleSelectionScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" />
       <View style={styles.container}>
         {/* Branding Header */}
         <View style={styles.brandHeader}>

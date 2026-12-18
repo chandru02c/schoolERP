@@ -15,7 +15,6 @@ import Constants from 'expo-constants';
 import { Alert, Platform } from 'react-native';
 import { api } from './api';
 import storage from '../storage';
-import { APP_CONFIG } from '../constants';
 
 export interface NotificationItem {
   id: string;
@@ -38,8 +37,40 @@ export interface NotificationItem {
 export type NotificationListResponse = NotificationItem[] & {
   notifications: NotificationItem[];
   unread_count: number;
+  total_count: number;
+  has_more: boolean;
+  limit: number;
+  offset: number;
   latest_timestamp: string | null;
 };
+
+const MAX_NOTIFICATION_PAGE_SIZE = 20;
+
+async function resolveNotificationAuthContext(userParam?: any): Promise<{
+  user: any;
+  orgId: number;
+  userId: number;
+  roleType: 'PARENT' | 'TEACHER';
+} | null> {
+  const user = userParam || (await storage.getUserSession<any>());
+  if (!user) return null;
+
+  const savedOrgId = await storage.getItem<string>('@school_erp_org_id');
+  const orgId = Number(user.org_id || savedOrgId || 0);
+  const roleType: 'PARENT' | 'TEACHER' =
+    String(user.user_type || user.role || '').toUpperCase() === 'TEACHER' ? 'TEACHER' : 'PARENT';
+  const rawUserId =
+    roleType === 'PARENT'
+      ? user.parent_id || user.user_id || user.id
+      : user.teacher_id || user.id || user.user_id;
+  const userId = Number(rawUserId || 0);
+
+  if (!orgId || orgId <= 0 || !userId || userId <= 0) {
+    return null;
+  }
+
+  return { user, orgId, userId, roleType };
+}
 
 const STORAGE_KEY_NOTIFS = '@school_erp_notifications';
 const STORAGE_KEY_TOKEN = '@school_erp_fcm_token';
@@ -166,12 +197,12 @@ export const notificationService = {
    */
   async registerDeviceTokenWithBackend(userParam?: any, retryCount = 0): Promise<boolean> {
     try {
-      // Resolve user from param or storage
-      const user = userParam || (await storage.getUserSession<any>());
-      if (!user) {
-        console.log('[NotificationService] No logged-in user available for device token registration.');
+      const authCtx = await resolveNotificationAuthContext(userParam);
+      if (!authCtx) {
+        console.log('[NotificationService] Missing org_id or user session for device token registration.');
         return false;
       }
+      const { user, orgId, userId, roleType } = authCtx;
 
       const expoToken = await registerForPushNotificationsAsync();
       const cachedToken = await storage.getItem<string>(STORAGE_KEY_TOKEN);
@@ -183,20 +214,6 @@ export const notificationService = {
 
       if (!fcmToken) {
         console.warn(`[NotificationService] Unable to resolve valid Expo push token for user ${user?.id}.`);
-        return false;
-      }
-
-      const savedOrgId = await storage.getItem<string>('@school_erp_org_id');
-      const orgId = Number(user.org_id || savedOrgId || APP_CONFIG.defaultOrgId || 1001);
-      const roleType = String(user.user_type || user.role || 'PARENT').toUpperCase();
-      const rawUserId =
-        roleType === 'PARENT'
-          ? user.parent_id || user.user_id || user.id
-          : user.teacher_id || user.id || user.user_id;
-      const userId = Number(rawUserId || 0);
-
-      if (!userId || userId <= 0) {
-        console.warn('[NotificationService] Invalid userId for token registration:', { rawUserId, user });
         return false;
       }
 
@@ -224,6 +241,9 @@ export const notificationService = {
       const response = await api.post('/notifications/device-token', payload, {
         headers: {
           org_id: String(orgId),
+          'x-org-id': String(orgId),
+          'x-user-id': String(userId),
+          'x-user-type': roleType,
         },
       });
 
@@ -389,23 +409,38 @@ export const notificationService = {
   },
 
   /**
-   * Fetch notification list from database backend.
+   * Fetch paginated notification list from database backend (max 20 per API call).
    * Returns an array (backward compatible with slice/map) with attached response properties.
    */
-  async getNotifications(options: { since_timestamp?: string | null; limit?: number } = {}): Promise<NotificationListResponse> {
-    const session = await storage.getUserSession<any>();
-    const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
-    const userId = isParent
-      ? session?.parent_id || session?.user_id || session?.id || 1
-      : session?.teacher_id || session?.id || session?.user_id || 1;
-    const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${userId}`;
+  async getNotifications(
+    options: { since_timestamp?: string | null; limit?: number; offset?: number } = {}
+  ): Promise<NotificationListResponse> {
+    const authCtx = await resolveNotificationAuthContext();
+    const limit = Math.min(Math.max(Number(options.limit || MAX_NOTIFICATION_PAGE_SIZE), 1), MAX_NOTIFICATION_PAGE_SIZE);
+    const offset = Math.max(Number(options.offset || 0), 0);
+
+    if (!authCtx) {
+      const empty = [] as unknown as NotificationListResponse;
+      empty.notifications = [];
+      empty.unread_count = 0;
+      empty.total_count = 0;
+      empty.has_more = false;
+      empty.limit = limit;
+      empty.offset = offset;
+      empty.latest_timestamp = null;
+      return empty;
+    }
+
+    const { orgId, userId, roleType } = authCtx;
+    const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${roleType}_${userId}`;
 
     try {
       const params: any = {
         org_id: String(orgId),
         user_id: String(userId),
-        limit: options.limit || 50,
+        user_type: roleType,
+        limit,
+        offset,
       };
 
       if (options.since_timestamp) {
@@ -416,7 +451,9 @@ export const notificationService = {
         params,
         headers: {
           org_id: String(orgId),
+          'x-org-id': String(orgId),
           'x-user-id': String(userId),
+          'x-user-type': roleType,
         },
       });
 
@@ -427,30 +464,46 @@ export const notificationService = {
         ? resData
         : [];
 
-      const normalized: NotificationItem[] = rawList.map((item: any) => this.normalizeNotification(item));
+      const normalized: NotificationItem[] = rawList.slice(0, limit).map((item: any) => this.normalizeNotification(item));
       const unreadCount = Number(resData.unread_count ?? normalized.filter((n: NotificationItem) => !n.read).length);
+      const totalCount = Number(resData.total_count ?? offset + normalized.length);
+      const hasMore =
+        typeof resData.has_more === 'boolean'
+          ? resData.has_more
+          : resData.total_count !== undefined
+          ? offset + normalized.length < totalCount
+          : normalized.length >= limit;
       const latestTimestamp = resData.latest_timestamp || normalized[0]?.created_on || null;
 
-      // If full fetch (not delta refresh), update local storage cache
-      if (!options.since_timestamp) {
+      // Only update local cache for first-page non-delta fetches
+      if (!options.since_timestamp && offset === 0) {
         await storage.setItem(cacheKey, normalized);
         if (latestTimestamp) {
-          await storage.setItem(`${STORAGE_KEY_LAST_SYNC}_${userId}`, latestTimestamp);
+          await storage.setItem(`${STORAGE_KEY_LAST_SYNC}_${roleType}_${userId}`, latestTimestamp);
         }
       }
 
       const result = normalized as NotificationListResponse;
       result.notifications = normalized;
       result.unread_count = unreadCount;
+      result.total_count = totalCount;
+      result.has_more = hasMore;
+      result.limit = limit;
+      result.offset = offset;
       result.latest_timestamp = latestTimestamp;
       return result;
     } catch (err: any) {
       console.warn('[NotificationService.getNotifications] API failed, reading from offline cache:', err?.message);
-      const cached = (await storage.getItem<NotificationItem[]>(cacheKey)) || [];
-      const result = cached as NotificationListResponse;
-      result.notifications = cached;
+      const cached = offset === 0 ? (await storage.getItem<NotificationItem[]>(cacheKey)) || [] : [];
+      const sliced = cached.slice(0, limit);
+      const result = sliced as NotificationListResponse;
+      result.notifications = sliced;
       result.unread_count = cached.filter((n: NotificationItem) => !n.read).length;
-      result.latest_timestamp = cached[0]?.created_on || null;
+      result.total_count = cached.length;
+      result.has_more = false;
+      result.limit = limit;
+      result.offset = offset;
+      result.latest_timestamp = sliced[0]?.created_on || null;
       return result;
     }
   },
@@ -459,12 +512,9 @@ export const notificationService = {
    * Mark a notification as read
    */
   async markAsRead(notificationId: string | number): Promise<void> {
-    const session = await storage.getUserSession<any>();
-    const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
-    const userId = isParent
-      ? session?.parent_id || session?.user_id || session?.id || 1
-      : session?.teacher_id || session?.id || session?.user_id || 1;
+    const authCtx = await resolveNotificationAuthContext();
+    if (!authCtx) return;
+    const { orgId, userId, roleType } = authCtx;
 
     try {
       await api.post(
@@ -472,13 +522,16 @@ export const notificationService = {
         {
           action: 'MARK_READ',
           notification_id: notificationId,
-          org_id: Number(orgId),
-          user_id: Number(userId),
+          org_id: orgId,
+          user_id: userId,
+          user_type: roleType,
         },
         {
           headers: {
             org_id: String(orgId),
+            'x-org-id': String(orgId),
             'x-user-id': String(userId),
+            'x-user-type': roleType,
           },
         }
       );
@@ -487,7 +540,7 @@ export const notificationService = {
     }
 
     // Update local cache
-    const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${userId}`;
+    const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${roleType}_${userId}`;
     const list = (await storage.getItem<NotificationItem[]>(cacheKey)) || [];
     const updated = list.map((n: NotificationItem) => (String(n.id) === String(notificationId) ? { ...n, read: true, is_read: true } : n));
     await storage.setItem(cacheKey, updated);
@@ -497,25 +550,25 @@ export const notificationService = {
    * Mark all notifications as read
    */
   async markAllAsRead(): Promise<void> {
-    const session = await storage.getUserSession<any>();
-    const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
-    const isParent = String(session?.user_type || session?.role || '').toUpperCase() === 'PARENT';
-    const userId = isParent
-      ? session?.parent_id || session?.user_id || session?.id || 1
-      : session?.teacher_id || session?.id || session?.user_id || 1;
+    const authCtx = await resolveNotificationAuthContext();
+    if (!authCtx) return;
+    const { orgId, userId, roleType } = authCtx;
 
     try {
       await api.post(
         '/notifications/read-all',
         {
           action: 'MARK_ALL_READ',
-          org_id: Number(orgId),
-          user_id: Number(userId),
+          org_id: orgId,
+          user_id: userId,
+          user_type: roleType,
         },
         {
           headers: {
             org_id: String(orgId),
+            'x-org-id': String(orgId),
             'x-user-id': String(userId),
+            'x-user-type': roleType,
           },
         }
       );
@@ -524,7 +577,7 @@ export const notificationService = {
     }
 
     // Update local cache
-    const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${userId}`;
+    const cacheKey = `${STORAGE_KEY_NOTIFS}_${orgId}_${roleType}_${userId}`;
     const list = (await storage.getItem<NotificationItem[]>(cacheKey)) || [];
     const updated = list.map((n: NotificationItem) => ({ ...n, read: true, is_read: true }));
     await storage.setItem(cacheKey, updated);
@@ -589,23 +642,41 @@ export const notificationService = {
   ): { screen: string | null; params: Record<string, any> } {
     const notifType = String(rawData?.notification_type || rawData?.type || '').toUpperCase();
     const explicitScreen = rawData?.screen || rawData?.link || null;
-    const studentId = rawData?.student_id || rawData?.studentId;
+    const referenceId = rawData?.reference_id;
+    const studentId =
+      rawData?.student_id ||
+      rawData?.studentId ||
+      (notifType.includes('ABSENT') || notifType.includes('ATTEND') ? referenceId : undefined);
 
     const params: Record<string, any> = {};
+    if (rawData?.org_id) {
+      params.org_id = Number(rawData.org_id) || rawData.org_id;
+    }
     if (studentId) {
       params.student_id = Number(studentId) || studentId;
       params.studentId = Number(studentId) || studentId;
     }
-    if (rawData?.exam_id) params.exam_id = Number(rawData.exam_id) || rawData.exam_id;
+    const examId = rawData?.exam_id || (notifType.includes('MARK') || notifType.includes('EXAM') ? referenceId : undefined);
+    if (examId) params.exam_id = Number(examId) || examId;
     if (rawData?.exam_name) params.exam_name = rawData.exam_name;
     if (rawData?.term_id) params.term_id = Number(rawData.term_id) || rawData.term_id;
-    if (rawData?.report_card_id) params.report_card_id = Number(rawData.report_card_id) || rawData.report_card_id;
-    if (rawData?.payment_id) params.payment_id = Number(rawData.payment_id) || rawData.payment_id;
+    const reportCardId = rawData?.report_card_id || (notifType.includes('REPORT_CARD') ? referenceId : undefined);
+    if (reportCardId) params.report_card_id = Number(reportCardId) || reportCardId;
+    const paymentId = rawData?.payment_id || (notifType.includes('FEE_PAYMENT') ? referenceId : undefined);
+    if (paymentId) params.payment_id = Number(paymentId) || paymentId;
+    const leaveId = rawData?.leave_id || (notifType.includes('LEAVE') ? referenceId : undefined);
+    if (leaveId) params.leave_id = Number(leaveId) || leaveId;
     if (rawData?.attendance_date) params.date = rawData.attendance_date;
 
     let screen = explicitScreen;
     if (screen === 'ParentMarks') {
       screen = 'ParentResults';
+    }
+    if (isTeacher && screen && screen.startsWith('Parent')) {
+      screen = null;
+    }
+    if (!isTeacher && screen && screen.startsWith('Teacher')) {
+      screen = null;
     }
 
     if (!screen) {
@@ -616,12 +687,14 @@ export const notificationService = {
       } else if (notifType.includes('MARK') || notifType.includes('EXAM') || notifType.includes('RESULT')) {
         screen = isTeacher ? 'TeacherResults' : 'ParentResults';
       } else if (notifType.includes('FEE')) {
-        screen = isTeacher ? null : 'ParentFees';
+        screen = isTeacher ? 'TeacherFees' : 'ParentFees';
       } else if (notifType.includes('TIMETABLE')) {
         screen = isTeacher ? 'TeacherTimetable' : 'ParentTimetable';
       } else if (notifType.includes('LEAVE')) {
-        screen = isTeacher ? 'TeacherLeave' : 'ParentLeave';
-      } else if (notifType.includes('EVENT') || notifType.includes('CALENDAR')) {
+        screen = isTeacher ? 'TeacherLeave' : null;
+      } else if (notifType.includes('EVENT')) {
+        screen = isTeacher ? 'TeacherEvents' : 'ParentEvents';
+      } else if (notifType.includes('CALENDAR')) {
         screen = isTeacher ? 'TeacherCalendar' : 'ParentCalendar';
       }
     }

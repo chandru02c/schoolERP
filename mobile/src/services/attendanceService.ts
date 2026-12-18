@@ -52,6 +52,8 @@ export interface SaveAttendancePayload {
   }>;
 }
 
+export const MAX_ATTENDANCE_RANGE_DAYS = 30;
+
 export function normalizeDateString(val: any): string {
   if (!val) return '';
   if (typeof val === 'string') {
@@ -65,6 +67,26 @@ export function normalizeDateString(val: any): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().substring(0, 10);
+}
+
+export function clampThirtyDayRange(startDate?: string, endDate?: string): { start_date: string; end_date: string } {
+  const today = normalizeDateString(new Date());
+  const resolvedEnd = normalizeDateString(endDate) || today;
+  let resolvedStart = normalizeDateString(startDate) || shiftIsoDate(resolvedEnd, -(MAX_ATTENDANCE_RANGE_DAYS - 1));
+  if (resolvedStart > resolvedEnd) {
+    resolvedStart = resolvedEnd;
+  }
+  const minAllowedStart = shiftIsoDate(resolvedEnd, -(MAX_ATTENDANCE_RANGE_DAYS - 1));
+  if (resolvedStart < minAllowedStart) {
+    resolvedStart = minAllowedStart;
+  }
+  return { start_date: resolvedStart, end_date: resolvedEnd };
 }
 
 export const attendanceService = {
@@ -165,15 +187,21 @@ export const attendanceService = {
     teacher_id?: number | string;
   }): Promise<any> {
     const session = await storage.getUserSession();
-    const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
+    const savedOrgId = await storage.getItem<string>('@school_erp_org_id');
+    const orgId = session?.org_id || savedOrgId || APP_CONFIG.defaultOrgId;
+    const boundedRange = clampThirtyDayRange(params?.start_date, params?.end_date);
 
     const response = await api.get('/attendance', {
       params: {
         action: 'GET_HISTORY',
         org_id: orgId,
         ...params,
+        ...boundedRange,
       },
-      headers: { org_id: String(orgId) },
+      headers: {
+        org_id: String(orgId),
+        'x-org-id': String(orgId),
+      },
     });
     return response.data?.data || response.data;
   },
@@ -209,7 +237,12 @@ export const attendanceService = {
     academic_year_id?: number | string;
   }): Promise<any> {
     const session = await storage.getUserSession();
-    const orgId = session?.org_id || APP_CONFIG.defaultOrgId;
+    const savedOrgId = await storage.getItem<string>('@school_erp_org_id');
+    const orgId = session?.org_id || savedOrgId || APP_CONFIG.defaultOrgId;
+    const boundedRange =
+      params?.start_date || params?.end_date
+        ? clampThirtyDayRange(params?.start_date, params?.end_date)
+        : {};
 
     const response = await api.get('/attendance', {
       params: {
@@ -217,8 +250,12 @@ export const attendanceService = {
         org_id: orgId,
         student_id: studentId,
         ...params,
+        ...boundedRange,
       },
-      headers: { org_id: String(orgId) },
+      headers: {
+        org_id: String(orgId),
+        'x-org-id': String(orgId),
+      },
     });
     return response.data?.data || response.data;
   },

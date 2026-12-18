@@ -34,6 +34,7 @@ export const RootNavigator: React.FC = () => {
   const [showSplash, setShowSplash] = useState(true);
   const [navReady, setNavReady] = useState(false);
   const pendingTapDataRef = useRef<Record<string, any> | null>(null);
+  const checkedInitialNotifRef = useRef(false);
 
   const navigateFromNotification = useCallback(
     (data: Record<string, any>) => {
@@ -69,8 +70,9 @@ export const RootNavigator: React.FC = () => {
       },
     });
 
-    // Handle cold-start notification tap when app was terminated
-    if (Platform.OS !== 'web') {
+    // Handle cold-start notification tap when app was terminated (check once)
+    if (Platform.OS !== 'web' && !checkedInitialNotifRef.current) {
+      checkedInitialNotifRef.current = true;
       Notifications.getLastNotificationResponseAsync()
         .then((response) => {
           const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;

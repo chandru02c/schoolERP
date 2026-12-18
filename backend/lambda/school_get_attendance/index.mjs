@@ -20,8 +20,108 @@ const CORS_HEADERS = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, org_id, Org_Id, ORG_ID, x-user-id, X-User-Id, Accept, Origin, X-Requested-With'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, org_id, Org_Id, ORG_ID, x-org-id, x-user-id, X-User-Id, x-user-type, X-User-Type, parent_id, Parent_Id, user_type, Accept, Origin, X-Requested-With'
 };
+
+const MAX_ATTENDANCE_RANGE_DAYS = 30;
+
+function toIsoDate(val) {
+    if (!val) return null;
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+        const y = val.getFullYear();
+        const m = String(val.getMonth() + 1).padStart(2, '0');
+        const d = String(val.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+    const str = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+        return str.substring(0, 10);
+    }
+    const parsed = new Date(str);
+    if (Number.isNaN(parsed.getTime())) return null;
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function addCalendarDays(isoDate, deltaDays) {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return dt.toISOString().substring(0, 10);
+}
+
+function diffCalendarDaysInclusive(startIso, endIso) {
+    const [sy, sm, sd] = startIso.split('-').map(Number);
+    const [ey, em, ed] = endIso.split('-').map(Number);
+    const startUtc = Date.UTC(sy, sm - 1, sd);
+    const endUtc = Date.UTC(ey, em - 1, ed);
+    return Math.floor((endUtc - startUtc) / 86400000) + 1;
+}
+
+function clampToMaxThirtyDays(rawStart, rawEnd, fallbackEnd) {
+    let endDate = toIsoDate(rawEnd) || fallbackEnd;
+    let startDate = toIsoDate(rawStart);
+    if (!startDate) {
+        startDate = addCalendarDays(endDate, -(MAX_ATTENDANCE_RANGE_DAYS - 1));
+    }
+    if (startDate > endDate) {
+        startDate = endDate;
+    }
+    const minAllowedStart = addCalendarDays(endDate, -(MAX_ATTENDANCE_RANGE_DAYS - 1));
+    if (startDate < minAllowedStart) {
+        startDate = minAllowedStart;
+    }
+    return { startDate, endDate };
+}
+
+function computeExceptionAttendanceSummary(startIso, endIso, absentDatesSet, holidayDatesSet) {
+    if (!startIso || !endIso || startIso > endIso) {
+        return {
+            start_date: startIso || endIso,
+            end_date: endIso || startIso,
+            total_working_days: 0,
+            present_days: 0,
+            absent_days: 0,
+            attendance_percentage: 100.0
+        };
+    }
+
+    const [sy, sm, sd] = startIso.split('-').map(Number);
+    const [ey, em, ed] = endIso.split('-').map(Number);
+    const cur = new Date(Date.UTC(sy, sm - 1, sd));
+    const end = new Date(Date.UTC(ey, em - 1, ed));
+
+    let totalWorkingDays = 0;
+    let presentDays = 0;
+    let absentDays = 0;
+
+    while (cur <= end) {
+        const iso = cur.toISOString().substring(0, 10);
+        const dayOfWeek = cur.getUTCDay();
+        if (dayOfWeek !== 0 && !holidayDatesSet.has(iso)) {
+            totalWorkingDays += 1;
+            if (absentDatesSet.has(iso)) {
+                absentDays += 1;
+            } else {
+                presentDays += 1;
+            }
+        }
+        cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+
+    const attendancePercentage =
+        totalWorkingDays > 0 ? Number(((presentDays / totalWorkingDays) * 100).toFixed(1)) : 100.0;
+
+    return {
+        start_date: startIso,
+        end_date: endIso,
+        total_working_days: totalWorkingDays,
+        present_days: presentDays,
+        absent_days: absentDays,
+        attendance_percentage: attendancePercentage
+    };
+}
 
 function respond(statusCode, success, message, data = null, error = null) {
     return {
@@ -126,10 +226,24 @@ export const handler = async (event) => {
         }
     }
 
+    const todayIso = toIsoDate(new Date());
+    const requestedRange =
+        action === 'GET_STUDENT_REPORT' || action === 'GET_HISTORY'
+            ? clampToMaxThirtyDays(
+                  queryParams.start_date || body.start_date,
+                  queryParams.end_date || body.end_date,
+                  todayIso
+              )
+            : null;
+
     const params = {
         ...queryParams,
         ...body,
         org_id: orgId,
+        ...(requestedRange && {
+            start_date: requestedRange.startDate,
+            end_date: requestedRange.endDate
+        }),
         ...(activeYear && { academic_year_id: activeYear.academic_year_id }),
         ...(assignment && {
             class_id: assignment.class_id,
@@ -182,7 +296,7 @@ export const handler = async (event) => {
             }
         }
 
-        // Enrich student report with active academic year, holidays, and absent exceptions for parent calculation
+        // Enrich student report with active academic year, holidays, 30-day window absent exceptions, and full-year summary
         if (action === 'GET_STUDENT_REPORT') {
             try {
                 if (!activeYear) {
@@ -191,6 +305,28 @@ export const handler = async (event) => {
                 if (activeYear) {
                     result.academic_year = activeYear;
                 }
+
+                const defaultYearStart =
+                    new Date().getMonth() >= 5
+                        ? `${new Date().getFullYear()}-06-01`
+                        : `${new Date().getFullYear() - 1}-06-01`;
+                let academicStartDate = toIsoDate(activeYear?.start_date) || defaultYearStart;
+                if (academicStartDate > todayIso) {
+                    academicStartDate = todayIso;
+                }
+
+                let rangeEnd = requestedRange?.endDate || todayIso;
+                if (rangeEnd > todayIso) {
+                    rangeEnd = todayIso;
+                }
+                let rangeStart = requestedRange?.startDate || addCalendarDays(rangeEnd, -(MAX_ATTENDANCE_RANGE_DAYS - 1));
+                if (rangeStart < academicStartDate) {
+                    rangeStart = academicStartDate;
+                }
+                if (rangeStart > rangeEnd) {
+                    rangeStart = rangeEnd;
+                }
+
                 const holidayRows = await dbExecute(
                     `SELECT id, holiday_name, holiday_type, TO_CHAR(holiday_date, 'YYYY-MM-DD') AS holiday_date, description
                      FROM school.holiday_master
@@ -198,7 +334,10 @@ export const handler = async (event) => {
                      ORDER BY holiday_date ASC;`,
                     [orgId]
                 );
-                result.holidays = Array.isArray(holidayRows) ? holidayRows : [];
+                const allHolidays = Array.isArray(holidayRows) ? holidayRows : [];
+                result.holidays = allHolidays.filter(
+                    (h) => h.holiday_date >= rangeStart && h.holiday_date <= rangeEnd
+                );
 
                 const studentId = params.student_id
                     ? Number(params.student_id)
@@ -206,6 +345,8 @@ export const handler = async (event) => {
 
                 if (studentId) {
                     const targetYearId = params.academic_year_id || params.academic_id || activeYear?.academic_year_id || null;
+
+                    // 1. Fetch only absent records within the requested <= 30-day window
                     const absentRows = await dbExecute(
                         `SELECT 
                             TO_CHAR(ah.attendance_date, 'YYYY-MM-DD') AS attendance_date,
@@ -214,32 +355,72 @@ export const handler = async (event) => {
                             'ABSENT' AS status,
                             COALESCE(ad.remarks, ad.morning_remarks, ad.afternoon_remarks, 'Absent') AS remarks
                          FROM school.attendance_details ad
-                         JOIN school.attendance_header ah ON ah.id = ad.attendance_header_id
+                         JOIN school.attendance_header ah ON ah.id = ad.attendance_header_id AND ah.org_id = ad.org_id
                          WHERE ad.org_id = $1 
                            AND ad.student_id = $2::BIGINT
                            AND ($3::BIGINT IS NULL OR ah.academic_id IS NULL OR ah.academic_id = $3::BIGINT)
+                           AND ah.attendance_date >= $4::DATE
+                           AND ah.attendance_date <= $5::DATE
                            AND (ad.status_id = 2 OR ad.morning_status = 'ABSENT' OR ad.afternoon_status = 'ABSENT')
                            AND ad.is_deleted = FALSE
                            AND ah.is_deleted = FALSE
                          ORDER BY ah.attendance_date DESC;`,
-                        [orgId, studentId, targetYearId ? Number(targetYearId) : null]
+                        [orgId, studentId, targetYearId ? Number(targetYearId) : null, rangeStart, rangeEnd]
                     );
                     const validAbsentList = Array.isArray(absentRows) ? absentRows : [];
                     result.absent_records = validAbsentList;
+
+                    // 2. Compute full-year summary metrics (start_date -> today) without returning all historical rows
+                    const summaryAbsentRows = await dbExecute(
+                        `SELECT DISTINCT TO_CHAR(ah.attendance_date, 'YYYY-MM-DD') AS attendance_date
+                         FROM school.attendance_details ad
+                         JOIN school.attendance_header ah ON ah.id = ad.attendance_header_id AND ah.org_id = ad.org_id
+                         WHERE ad.org_id = $1
+                           AND ad.student_id = $2::BIGINT
+                           AND ($3::BIGINT IS NULL OR ah.academic_id IS NULL OR ah.academic_id = $3::BIGINT)
+                           AND ah.attendance_date >= $4::DATE
+                           AND ah.attendance_date <= $5::DATE
+                           AND (ad.status_id = 2 OR ad.morning_status = 'ABSENT' OR ad.afternoon_status = 'ABSENT')
+                           AND ad.is_deleted = FALSE
+                           AND ah.is_deleted = FALSE;`,
+                        [orgId, studentId, targetYearId ? Number(targetYearId) : null, academicStartDate, todayIso]
+                    );
+                    const absentDateSet = new Set(
+                        (Array.isArray(summaryAbsentRows) ? summaryAbsentRows : [])
+                            .map((r) => r.attendance_date)
+                            .filter(Boolean)
+                    );
+                    const holidayDateSet = new Set(allHolidays.map((h) => h.holiday_date).filter(Boolean));
+                    result.summary = computeExceptionAttendanceSummary(
+                        academicStartDate,
+                        todayIso,
+                        absentDateSet,
+                        holidayDateSet
+                    );
+
                     if (result.students && Array.isArray(result.students) && result.students.length > 0) {
                         result.students = result.students.map(st => {
                             if (Number(st.student_id) === studentId) {
                                 return {
                                     ...st,
-                                    absent_records: validAbsentList.length > 0
-                                        ? validAbsentList
-                                        : (st.absent_records || [])
+                                    absent_records: validAbsentList
                                 };
                             }
                             return st;
                         });
                     }
                 }
+
+                const hasMore = rangeStart > academicStartDate;
+                result.pagination = {
+                    start_date: rangeStart,
+                    end_date: rangeEnd,
+                    earliest_date: academicStartDate,
+                    days_count: diffCalendarDaysInclusive(rangeStart, rangeEnd),
+                    max_days: MAX_ATTENDANCE_RANGE_DAYS,
+                    has_more: hasMore,
+                    next_end_date: hasMore ? addCalendarDays(rangeStart, -1) : null
+                };
             } catch (extraErr) {
                 console.warn('[school_get_attendance] Extra metadata warning:', extraErr.message);
             }

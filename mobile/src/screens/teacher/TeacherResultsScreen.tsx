@@ -61,8 +61,9 @@ const DEFAULT_GRADING_SCALE: GradingScaleItem[] = [
   { grade: 'F', min_percentage: 0, max_percentage: 34 },
 ];
 
-export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const TeacherResultsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Teacher');
+  const routeExamId = route?.params?.exam_id;
   const { user } = useAuth();
   const { activeYear } = useAcademic();
 
@@ -194,17 +195,25 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
   // Set default selected exam & subject once groupedExams are loaded
   useEffect(() => {
     if (groupedExams.length > 0 && (!selectedExam || !groupedExams.some((g) => g.key === selectedExam.key))) {
-      const first = groupedExams[0];
+      const matched = routeExamId
+        ? groupedExams.find(
+            (g) => Number(g.exam_id) === Number(routeExamId) || g.subjects.some((s) => Number(s.exam_id) === Number(routeExamId))
+          )
+        : undefined;
+      const first = matched || groupedExams[0];
       setSelectedExam(first);
       if (first.subjects.length > 0) {
-        const assigned = first.subjects.find((s) => s.is_assigned_to_teacher !== false) || first.subjects[0];
+        const matchedSubject = routeExamId
+          ? first.subjects.find((s) => Number(s.exam_id) === Number(routeExamId))
+          : undefined;
+        const assigned = matchedSubject || first.subjects.find((s) => s.is_assigned_to_teacher !== false) || first.subjects[0];
         setSelectedSubject(assigned);
       }
-    } else if (groupedExams.length === 0) {
+    } else if (groupedExams.length === 0 && (selectedExam !== null || selectedSubject !== null)) {
       setSelectedExam(null);
       setSelectedSubject(null);
     }
-  }, [groupedExams, selectedExam]);
+  }, [groupedExams, selectedExam, selectedSubject, routeExamId]);
 
   // Check if logged-in teacher is assigned to enter marks for selected subject
   const isAssigned = useMemo(() => {

@@ -94,9 +94,14 @@ api.interceptors.request.use(
             config.headers['x-user-id'] = String(parentId);
             config.headers['parent_id'] = String(parentId);
           }
-        } else if (session?.teacher_id) {
-          config.headers['x-user-id'] = String(session.teacher_id);
-          config.headers['teacher_id'] = String(session.teacher_id);
+        } else if (userType === 'TEACHER' || session?.teacher_id) {
+          const teacherId = session?.teacher_id || session?.user_id || session?.id;
+          config.headers['x-user-type'] = 'TEACHER';
+          config.headers['user_type'] = 'TEACHER';
+          if (teacherId) {
+            config.headers['x-user-id'] = String(teacherId);
+            config.headers['teacher_id'] = String(teacherId);
+          }
         } else if (session?.student_id) {
           config.headers['x-user-id'] = String(session.student_id);
           config.headers['student_id'] = String(session.student_id);

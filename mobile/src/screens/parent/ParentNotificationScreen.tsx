@@ -10,8 +10,7 @@
  * - Multi-student attendance absent alerts
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -28,55 +27,104 @@ import { colors } from '../../theme';
 import { useBackToHome } from '../../hooks/useBackToHome';
 import { useNotifications } from '../../context/NotificationContext';
 import { useUser } from '../../context/UserContext';
+import { useAuth } from '../../context/AuthContext';
+
+const PAGE_SIZE = 20;
 
 export const ParentNotificationScreen = ({ navigation }: any) => {
   const goHome = useBackToHome(navigation, 'Parent');
-  const { fetchNotifications: refreshGlobalBadge } = useNotifications();
+  const { syncUnreadCount, markAsRead: markGlobalRead, markAllAsRead: markGlobalAllRead } =
+    useNotifications();
   const { selectStudentById } = useUser();
+  const { user } = useAuth();
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [totalUnread, setTotalUnread] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+  const offsetRef = useRef<number>(0);
+  const flatListRef = useRef<FlatList<NotificationItem> | null>(null);
+  const scrollOffsetRef = useRef<number>(0);
 
-  const loadNotifications = useCallback(async () => {
+  const loadInitialNotifications = useCallback(async () => {
     try {
       notificationService.registerDeviceTokenWithBackend().catch(() => {});
-      const data = await notificationService.getNotifications();
-      setNotifications(data);
-      refreshGlobalBadge().catch(() => {});
+      const data = await notificationService.getNotifications({ limit: PAGE_SIZE, offset: 0 });
+      const items: NotificationItem[] = data?.notifications || (Array.isArray(data) ? data : []);
+      setNotifications(items);
+      offsetRef.current = items.length;
+      setHasMore(Boolean(data?.has_more));
+      if (typeof data?.unread_count === 'number') {
+        setTotalUnread(data.unread_count);
+        syncUnreadCount(data.unread_count);
+      }
     } catch (err) {
       console.warn('[ParentNotificationScreen] Load error:', err);
     } finally {
       setIsLoading(false);
       setRefreshing(false);
     }
-  }, [refreshGlobalBadge]);
+  }, [syncUnreadCount]);
 
   useEffect(() => {
-    loadNotifications();
-  }, [loadNotifications]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadNotifications();
-    }, [loadNotifications])
-  );
+    loadInitialNotifications();
+  }, [loadInitialNotifications]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadNotifications();
+    loadInitialNotifications();
+  };
+
+  const handleLoadMore = async () => {
+    if (isLoadingMore || isLoading || refreshing || !hasMore) return;
+    setIsLoadingMore(true);
+    try {
+      const nextOffset = offsetRef.current;
+      const data = await notificationService.getNotifications({ limit: PAGE_SIZE, offset: nextOffset });
+      const nextItems: NotificationItem[] = data?.notifications || (Array.isArray(data) ? data : []);
+
+      if (nextItems.length === 0) {
+        setHasMore(false);
+        return;
+      }
+
+      setNotifications((prev) => {
+        const existingIds = new Set(prev.map((n) => String(n.id)));
+        const uniqueNext = nextItems.filter((n) => !existingIds.has(String(n.id)));
+        return [...prev, ...uniqueNext];
+      });
+      offsetRef.current = nextOffset + nextItems.length;
+      setHasMore(Boolean(data?.has_more));
+    } catch (err) {
+      console.warn('[ParentNotificationScreen] Load more error:', err);
+    } finally {
+      setIsLoadingMore(false);
+    }
   };
 
   const handleMarkAsRead = async (id: string) => {
-    await notificationService.markAsRead(id);
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    refreshGlobalBadge().catch(() => {});
+    let wasUnread = false;
+    setNotifications((prev) =>
+      prev.map((n) => {
+        if (String(n.id) === String(id)) {
+          if (!n.read) wasUnread = true;
+          return { ...n, read: true, is_read: true };
+        }
+        return n;
+      })
+    );
+    if (wasUnread) {
+      setTotalUnread((prev) => (prev !== null ? Math.max(0, prev - 1) : prev));
+    }
+    await markGlobalRead(id);
   };
 
   const handleMarkAllRead = async () => {
-    await notificationService.markAllAsRead();
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    refreshGlobalBadge().catch(() => {});
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true, is_read: true })));
+    setTotalUnread(0);
+    await markGlobalAllRead();
   };
 
   const handleNotificationPress = async (item: NotificationItem) => {
@@ -87,29 +135,37 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
       selectStudentById(rawStudentId);
     }
 
+    const resolvedOrgId = Number(item.metadata?.org_id || user?.org_id || 0) || undefined;
     const mergedData = {
       ...(item.metadata || {}),
+      org_id: resolvedOrgId,
       notification_type: item.notification_type || item.type || item.metadata?.notification_type,
       category: item.category || item.metadata?.category,
+      reference_id: item.reference_id || item.metadata?.reference_id,
       screen: item.metadata?.screen || item.link,
       student_id: rawStudentId,
     };
 
     const resolved = notificationService.resolveNavigationTarget(mergedData, false);
     if (resolved?.screen) {
-      navigation.navigate(resolved.screen, resolved.params);
+      navigation.navigate(resolved.screen, {
+        ...resolved.params,
+        ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
+        fromNotification: true,
+      });
       return;
     }
 
     const targetScreen = mergedData.screen;
-    if (targetScreen === 'ParentAssignments' || (mergedData.notification_type || '').toUpperCase().includes('ASSIGN')) {
-      navigation.navigate('ParentAssignments', { student_id: rawStudentId });
-    } else if (targetScreen === 'ParentEvents' || (mergedData.notification_type || '').toUpperCase().includes('EVENT')) {
-      navigation.navigate('ParentEvents');
+    if (targetScreen === 'ParentEvents' || (mergedData.notification_type || '').toUpperCase().includes('EVENT')) {
+      navigation.navigate('ParentEvents', {
+        ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
+        fromNotification: true,
+      });
     }
   };
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = totalUnread !== null ? totalUnread : notifications.filter((n) => !n.read).length;
 
   const getIconForType = (type?: string, notifType?: string) => {
     const combined = `${type || ''} ${notifType || ''}`.toUpperCase();
@@ -169,15 +225,39 @@ export const ParentNotificationScreen = ({ navigation }: any) => {
         </View>
       ) : (
         <FlatList
+          ref={flatListRef}
           data={notifications}
           keyExtractor={(item) => String(item.id)}
           contentContainerStyle={styles.listContent}
+          onScroll={(e) => {
+            scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
               colors={[colors.primary]}
             />
+          }
+          ListFooterComponent={
+            hasMore ? (
+              <TouchableOpacity
+                style={[styles.showMoreBtn, isLoadingMore && styles.showMoreBtnDisabled]}
+                onPress={handleLoadMore}
+                disabled={isLoadingMore}
+                activeOpacity={0.75}
+              >
+                {isLoadingMore ? (
+                  <View style={styles.showMoreLoadingRow}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={styles.showMoreText}>Loading more...</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.showMoreText}>Show More</Text>
+                )}
+              </TouchableOpacity>
+            ) : undefined
           }
           renderItem={({ item }) => {
             const iconConfig = getIconForType(item.type, item.notification_type);
@@ -369,6 +449,30 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontWeight: '700',
     marginRight: 2,
+  },
+  showMoreBtn: {
+    marginTop: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  showMoreBtnDisabled: {
+    opacity: 0.7,
+  },
+  showMoreLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  showMoreText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primary,
   },
 });
 

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, ReactNode } from 'react';
 import { storage } from '../services/storage';
 import { NotificationItem, STORAGE_KEYS } from '../constants';
 import { notificationService } from '../services/notificationService';
@@ -9,6 +9,7 @@ interface NotificationContextType {
   unreadCount: number;
   refreshing: boolean;
   fetchNotifications: () => Promise<void>;
+  syncUnreadCount: (count: number) => void;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   addNotification: (notification: Omit<NotificationItem, 'id' | 'read'>) => Promise<void>;
@@ -68,29 +69,40 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
 export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { isAuthenticated, user } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [serverUnreadCount, setServerUnreadCount] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const notificationsRef = useRef<NotificationItem[]>([]);
+  notificationsRef.current = notifications;
+
+  const syncUnreadCount = useCallback((count: number) => {
+    setServerUnreadCount(Math.max(0, Number(count || 0)));
+  }, []);
 
   // Load notifications and persisted read states
   const fetchNotifications = useCallback(async () => {
     if (!isAuthenticated) {
       setNotifications([]);
+      setServerUnreadCount(null);
       return;
     }
     try {
       setRefreshing(true);
-      // Attempt to load from real backend API
-      const remoteList = await notificationService.getNotifications();
+      // Attempt to load latest page from real backend API (max 20)
+      const remoteList = await notificationService.getNotifications({ limit: 20, offset: 0 });
       if (remoteList && Array.isArray(remoteList)) {
         const mapped: NotificationItem[] = remoteList.map((item: any) => ({
           id: String(item.id),
           title: item.title,
           message: item.message,
-          link: item.link || item.metadata?.screen || 'ParentNotifications',
+          link: item.link || item.metadata?.screen || (user?.user_type === 'TEACHER' ? 'TeacherNotifications' : 'ParentNotifications'),
           time: item.time || (item.date ? item.date.substring(0, 10) : 'Today'),
           read: Boolean(item.read || item.is_read),
           type: item.type || 'general',
         }));
         setNotifications(mapped);
+        if (typeof remoteList.unread_count === 'number') {
+          setServerUnreadCount(remoteList.unread_count);
+        }
         await storage.setItem(STORAGE_KEYS.NOTIFICATIONS, mapped);
         return;
       }
@@ -116,6 +128,7 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
       }
 
       setNotifications(deduped);
+      setServerUnreadCount(null);
       if (deduped.length > 0) {
         await storage.setItem(STORAGE_KEYS.NOTIFICATIONS, deduped);
       }
@@ -124,18 +137,28 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
     } finally {
       setRefreshing(false);
     }
-  }, [isAuthenticated, user?.id]);
+  }, [isAuthenticated, user?.id, user?.user_type]);
 
   useEffect(() => {
     fetchNotifications();
   }, [fetchNotifications]);
 
   const markAsRead = useCallback(async (id: string) => {
+    let wasUnread = false;
     setNotifications((prev) => {
-      const updated = prev.map((item) => (item.id === id ? { ...item, read: true } : item));
+      const updated = prev.map((item) => {
+        if (item.id === id) {
+          if (!item.read) wasUnread = true;
+          return { ...item, read: true };
+        }
+        return item;
+      });
       storage.setItem(STORAGE_KEYS.NOTIFICATIONS, updated);
       return updated;
     });
+    if (wasUnread) {
+      setServerUnreadCount((prev) => (prev !== null ? Math.max(0, prev - 1) : prev));
+    }
 
     notificationService.markAsRead(id).catch(() => {});
 
@@ -145,20 +168,22 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
   }, []);
 
   const markAllAsRead = useCallback(async () => {
+    const currentList = notificationsRef.current;
     setNotifications((prev) => {
       const updated = prev.map((item) => ({ ...item, read: true }));
       storage.setItem(STORAGE_KEYS.NOTIFICATIONS, updated);
       return updated;
     });
+    setServerUnreadCount(0);
 
     notificationService.markAllAsRead().catch(() => {});
 
     const readMap: Record<string, boolean> = {};
-    notifications.forEach((n) => {
+    currentList.forEach((n) => {
       readMap[n.id] = true;
     });
     await storage.setItem(STORAGE_KEYS.NOTIFICATIONS_READ_STATUS, readMap);
-  }, [notifications]);
+  }, []);
 
   const addNotification = useCallback(
     async (notificationData: Omit<NotificationItem, 'id' | 'read'>) => {
@@ -173,31 +198,47 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
         storage.setItem(STORAGE_KEYS.NOTIFICATIONS, updated);
         return updated;
       });
+      setServerUnreadCount((prev) => (prev !== null ? prev + 1 : prev));
     },
     []
   );
 
   const clearAllNotifications = useCallback(async () => {
     setNotifications([]);
+    setServerUnreadCount(0);
     await storage.setItem(STORAGE_KEYS.NOTIFICATIONS, []);
     await storage.setItem(STORAGE_KEYS.NOTIFICATIONS_READ_STATUS, {});
   }, []);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = serverUnreadCount !== null ? serverUnreadCount : notifications.filter((n) => !n.read).length;
+
+  const contextValue = useMemo(
+    () => ({
+      notifications,
+      unreadCount,
+      refreshing,
+      fetchNotifications,
+      syncUnreadCount,
+      markAsRead,
+      markAllAsRead,
+      addNotification,
+      clearAllNotifications,
+    }),
+    [
+      notifications,
+      unreadCount,
+      refreshing,
+      fetchNotifications,
+      syncUnreadCount,
+      markAsRead,
+      markAllAsRead,
+      addNotification,
+      clearAllNotifications,
+    ]
+  );
 
   return (
-    <NotificationContext.Provider
-      value={{
-        notifications,
-        unreadCount,
-        refreshing,
-        fetchNotifications,
-        markAsRead,
-        markAllAsRead,
-        addNotification,
-        clearAllNotifications,
-      }}
-    >
+    <NotificationContext.Provider value={contextValue}>
       {children}
     </NotificationContext.Provider>
   );

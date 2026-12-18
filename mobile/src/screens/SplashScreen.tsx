@@ -85,7 +85,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
       end={{ x: 1, y: 1 }}
       style={styles.container}
     >
-      <StatusBar barStyle="light-content" backgroundColor={colors.primary} />
+      <StatusBar barStyle="light-content" />
 
       <Animated.View
         style={[

@@ -96,19 +96,29 @@ export const ParentStudentDetailScreen = ({ route, navigation }: any) => {
           activeYear?.start_date ||
           '2026-06-01';
 
-        const calc = attendanceService.calculateParentAttendance({
-          startDate,
-          endDate: new Date(),
-          absentRecords: Array.isArray(absentRecords) ? absentRecords : [],
-          holidays: Array.isArray(holidays) ? holidays : [],
-        });
-        setAttendanceSummary({
-          total_working_days: calc.total_working_days,
-          present_days: calc.present_days,
-          absent_days: calc.absent_days,
-          late_days: 0,
-          attendance_percentage: calc.attendance_percentage,
-        });
+        if (rep?.summary) {
+          setAttendanceSummary({
+            total_working_days: Number(rep.summary.total_working_days || 0),
+            present_days: Number(rep.summary.present_days || 0),
+            absent_days: Number(rep.summary.absent_days || 0),
+            late_days: 0,
+            attendance_percentage: Number(rep.summary.attendance_percentage ?? 100),
+          });
+        } else {
+          const calc = attendanceService.calculateParentAttendance({
+            startDate,
+            endDate: new Date(),
+            absentRecords: Array.isArray(absentRecords) ? absentRecords : [],
+            holidays: Array.isArray(holidays) ? holidays : [],
+          });
+          setAttendanceSummary({
+            total_working_days: calc.total_working_days,
+            present_days: calc.present_days,
+            absent_days: calc.absent_days,
+            late_days: 0,
+            attendance_percentage: calc.attendance_percentage,
+          });
+        }
       }
 
       if (feesRes.status === 'fulfilled' && feesRes.value?.students) {
