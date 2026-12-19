@@ -62,23 +62,10 @@ BEGIN
             RETURN;
         END IF;
 
-        IF v_fcm_token = '' OR v_fcm_token LIKE '%[dev\_%' ESCAPE '\' OR v_fcm_token LIKE 'sim_token\_%' ESCAPE '\' THEN
-            p_result := jsonb_build_object('success', FALSE, 'message', 'A valid device push token is required.');
+        IF v_fcm_token = '' THEN
+            p_result := jsonb_build_object('success', FALSE, 'message', 'fcm_token is required.');
             RETURN;
         END IF;
-
-        -- Deactivate any legacy mock/dev tokens for this user before upserting the real token
-        UPDATE school.device_tokens
-        SET token_status = 'EXPIRED',
-            updated_on = CURRENT_TIMESTAMP
-        WHERE org_id = p_org_id
-          AND user_id = v_user_id
-          AND token_status = 'ACTIVE'
-          AND (
-              fcm_token LIKE '%[dev\_%' ESCAPE '\'
-              OR fcm_token LIKE '%dev\_android\_%' ESCAPE '\'
-              OR fcm_token LIKE 'sim_token\_%' ESCAPE '\'
-          );
 
         -- Upsert device token
         INSERT INTO school.device_tokens (

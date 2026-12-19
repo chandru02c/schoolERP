@@ -10,12 +10,20 @@
  */
 
 import * as Notifications from 'expo-notifications';
-import * as Device from 'expo-device';
+import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import { Alert, Platform } from 'react-native';
 import { api } from './api';
 import storage from '../storage';
 import { APP_CONFIG } from '../constants';
+
+// Configure foreground notification behavior
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+  }),
+});
 
 export interface NotificationItem {
   id: string;
@@ -45,78 +53,13 @@ const STORAGE_KEY_NOTIFS = '@school_erp_notifications';
 const STORAGE_KEY_TOKEN = '@school_erp_fcm_token';
 const STORAGE_KEY_LAST_SYNC = '@school_erp_notifs_last_sync';
 
-const isDummyPushToken = (token?: string | null): boolean =>
-  !token ||
-  typeof token !== 'string' ||
-  token.includes('[dev_') ||
-  token.includes('dev_android_') ||
-  token.startsWith('sim_token_') ||
-  token.trim().length === 0;
+const isPlaceholderPushToken = (token?: string | null): boolean =>
+  !token || typeof token !== 'string' || token.includes('[dev_') || token.trim().length === 0;
 
-/**
- * Registers the physical device for Expo push notifications and returns the real ExponentPushToken[...].
- */
-export async function registerForPushNotificationsAsync(): Promise<string | null> {
-  if (Platform.OS === 'web') return null;
-
-  // Purge any legacy fake token cached by earlier builds
-  const existingCached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
-  if (existingCached && isDummyPushToken(existingCached)) {
-    await storage.removeItem(STORAGE_KEY_TOKEN);
-  }
-
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', {
-      name: 'default',
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#163B88',
-      sound: 'default',
-    });
-  }
-
-  if (!Device.isDevice) {
-    console.warn('[PushNotifications] Must use physical device for Push Notifications');
-    return null;
-  }
-
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
-  if (existingStatus !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
-  }
-
-  if (finalStatus !== 'granted') {
-    console.warn('[PushNotifications] Failed to get push notification permissions! Status:', finalStatus);
-    return null;
-  }
-
-  const projectId =
-    Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
-  if (!projectId) {
-    const errMsg = 'EAS projectId is missing in Expo configuration.';
-    console.error('[PushNotifications]', errMsg);
-    Alert.alert('Push Notification Error', errMsg);
-    return null;
-  }
-
-  try {
-    const token = await Notifications.getExpoPushTokenAsync({ projectId });
-    const tokenValue = token?.data ? String(token.data) : null;
-    if (tokenValue && !isDummyPushToken(tokenValue)) {
-      await storage.setItem(STORAGE_KEY_TOKEN, tokenValue);
-      console.log('[PushNotifications] Acquired Expo Push Token:', tokenValue);
-      return tokenValue;
-    }
-    return null;
-  } catch (err: any) {
-    const errMsg = err?.message || String(err);
-    console.error('[PushNotifications] getExpoPushTokenAsync failed:', errMsg);
-    Alert.alert('Push Notification Error', errMsg);
-    return null;
-  }
-}
+const getEasProjectId = (): string =>
+  Constants?.expoConfig?.extra?.eas?.projectId ??
+  Constants?.easConfig?.projectId ??
+  'f4180733-1200-49bd-b75a-0a65a7dd443d';
 
 export const notificationService = {
   /**
@@ -126,7 +69,7 @@ export const notificationService = {
     if (Platform.OS === 'android') {
       try {
         await Notifications.setNotificationChannelAsync('default', {
-          name: 'default',
+          name: 'School ERP Alerts',
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: '#163B88',
@@ -142,14 +85,98 @@ export const notificationService = {
   },
 
   /**
-   * Register for push notifications via Expo Notifications (physical device ExponentPushToken).
+   * Register for push notifications via Expo Notifications / native FCM.
+   * Priority: Expo Push Token (routed to FCM v1 for physical Android APKs) -> Native FCM token.
    */
   async registerForPushNotifications(): Promise<string | null> {
-    return registerForPushNotificationsAsync();
+    try {
+      if (Platform.OS === 'web') return null;
+
+      // Android 8+ requires creating the channel before acquiring or displaying notifications
+      await this.setupNotificationChannel();
+
+      // Purge any legacy placeholder [dev_...] token so real physical tokens are acquired cleanly
+      const cached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+      if (cached && isPlaceholderPushToken(cached)) {
+        await storage.removeItem(STORAGE_KEY_TOKEN);
+      }
+
+      // Check and request runtime permissions (triggers POST_NOTIFICATIONS prompt on Android 13+)
+      let finalStatus: string = 'undetermined';
+      try {
+        const { status: existingStatus } = await Notifications.getPermissionsAsync();
+        finalStatus = existingStatus;
+
+        if (existingStatus !== 'granted') {
+          const { status } = await Notifications.requestPermissionsAsync();
+          finalStatus = status;
+        }
+      } catch (permErr: any) {
+        console.warn('[NotificationService] Permission check error:', permErr?.message);
+      }
+
+      console.log('[NotificationService] Push notification permission status:', finalStatus);
+
+      let token: string | null = null;
+      const projectId = getEasProjectId();
+
+      // 1. First priority: Obtain Expo Push Token (routes to FCM v1 for physical devices)
+      try {
+        const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+        if (expoTokenData?.data && !isPlaceholderPushToken(expoTokenData.data)) {
+          token = String(expoTokenData.data);
+          console.log('[NotificationService] Acquired Expo Push Token with projectId.');
+        }
+      } catch (expoErr: any) {
+        console.warn('[NotificationService] Expo push token with projectId failed:', expoErr?.message);
+        try {
+          const fallbackExpoData = await Notifications.getExpoPushTokenAsync();
+          if (fallbackExpoData?.data && !isPlaceholderPushToken(fallbackExpoData.data)) {
+            token = String(fallbackExpoData.data);
+            console.log('[NotificationService] Acquired fallback Expo Push Token.');
+          }
+        } catch (fbErr: any) {
+          console.warn('[NotificationService] Fallback Expo push token failed:', fbErr?.message);
+        }
+      }
+
+      // 2. Second priority: Native device push token (raw FCM token via google-services.json)
+      if (!token) {
+        try {
+          const devicePushToken = await Notifications.getDevicePushTokenAsync();
+          if (devicePushToken?.data && !isPlaceholderPushToken(String(devicePushToken.data))) {
+            token = String(devicePushToken.data);
+            console.log('[NotificationService] Acquired native FCM device push token.');
+          }
+        } catch (fcmErr: any) {
+          console.warn('[NotificationService] Native device push token failed:', fcmErr?.message);
+        }
+      }
+
+      // 3. Fallback only to a previously verified real token (never generate fake dev_ tokens)
+      if (!token) {
+        const validCached = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+        if (validCached && !isPlaceholderPushToken(validCached)) {
+          token = validCached;
+        }
+      }
+
+      if (token && !isPlaceholderPushToken(token)) {
+        await storage.setItem(STORAGE_KEY_TOKEN, token);
+        return token;
+      }
+
+      console.warn('[NotificationService] No valid push token acquired; verify Firebase/Play Services and notification permission.');
+      return null;
+    } catch (err: any) {
+      console.warn('[NotificationService] Push registration exception:', err?.message);
+      return null;
+    }
   },
 
   /**
-   * Registers or updates the real ExponentPushToken in backend database for the logged-in user.
+   * Registers or updates device token in backend database for the logged-in user.
+   * Always fetches the live device/Expo push token first so physical devices never retain stale tokens.
    */
   async registerDeviceTokenWithBackend(userParam?: any, retryCount = 0): Promise<boolean> {
     try {
@@ -160,16 +187,21 @@ export const notificationService = {
         return false;
       }
 
-      const expoToken = await registerForPushNotificationsAsync();
+      const liveToken = await this.registerForPushNotifications();
       const cachedToken = await storage.getItem<string>(STORAGE_KEY_TOKEN);
-      const fcmToken = !isDummyPushToken(expoToken)
-        ? expoToken
-        : !isDummyPushToken(cachedToken)
+      const fcmToken = !isPlaceholderPushToken(liveToken)
+        ? liveToken
+        : !isPlaceholderPushToken(cachedToken)
         ? cachedToken
         : null;
 
       if (!fcmToken) {
-        console.warn(`[NotificationService] Unable to resolve valid Expo push token for user ${user?.id}.`);
+        console.warn(`[NotificationService] Unable to resolve valid device token for user ${user?.id} (attempt ${retryCount + 1}).`);
+        if (retryCount < 2) {
+          setTimeout(() => {
+            this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
+          }, 2500);
+        }
         return false;
       }
 
@@ -247,21 +279,16 @@ export const notificationService = {
       // 1. Listen for OS push token refreshes
       subs.push(
         Notifications.addPushTokenListener(async (tokenData) => {
-          const projectId =
-            Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
-          let nextToken: string | null =
-            tokenData?.data && !isDummyPushToken(String(tokenData.data)) ? String(tokenData.data) : null;
-          if (projectId) {
+          if (tokenData?.data && !isPlaceholderPushToken(String(tokenData.data))) {
+            let nextToken = String(tokenData.data);
             try {
-              const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
-              if (expoTokenData?.data && !isDummyPushToken(expoTokenData.data)) {
+              const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId: getEasProjectId() });
+              if (expoTokenData?.data && !isPlaceholderPushToken(expoTokenData.data)) {
                 nextToken = String(expoTokenData.data);
               }
-            } catch (refreshErr: any) {
-              console.warn('[NotificationService] Refresh getExpoPushTokenAsync failed:', refreshErr?.message);
+            } catch {
+              // Keep native token from tokenData.data if Expo token exchange is unavailable
             }
-          }
-          if (nextToken && !isDummyPushToken(nextToken)) {
             console.log('[NotificationService] Push token refreshed by OS.');
             await storage.setItem(STORAGE_KEY_TOKEN, nextToken);
             this.registerDeviceTokenWithBackend().catch(() => {});

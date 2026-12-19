@@ -117,27 +117,10 @@ export const handler = async (event) => {
     try {
         // ── 1. REGISTER / UPDATE DEVICE TOKEN ─────────────────────────────────
         if (action === 'REGISTER_DEVICE_TOKEN') {
-            const fcmToken = String(body.fcm_token || body.token || queryParams.fcm_token || '').trim();
-            if (!fcmToken || fcmToken.includes('[dev_') || fcmToken.includes('dev_android_') || fcmToken.startsWith('sim_token_')) {
-                return respond(400, false, 'A valid real push token is required.');
+            const fcmToken = body.fcm_token || body.token || queryParams.fcm_token;
+            if (!fcmToken) {
+                return respond(400, false, 'fcm_token is required.');
             }
-
-            // Expire any legacy dev_android_ / mock tokens previously stored for this user
-            await dbExecute(
-                `UPDATE school.device_tokens
-                 SET token_status = 'EXPIRED',
-                     updated_on = CURRENT_TIMESTAMP
-                 WHERE org_id = $1::BIGINT
-                   AND user_id = $2::BIGINT
-                   AND token_status = 'ACTIVE'
-                   AND (
-                       fcm_token LIKE '%[dev\\_%' ESCAPE '\\'
-                       OR fcm_token LIKE '%dev\\_android\\_%' ESCAPE '\\'
-                       OR fcm_token LIKE 'sim_token\\_%' ESCAPE '\\'
-                   );`,
-                [orgId, userId],
-                orgId
-            );
 
             const roleType = body.role_type || body.user_type || headers['user_type'] || 'PARENT';
             const payload = {

@@ -1,5 +1,4 @@
 import React, { useEffect } from 'react';
-import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
@@ -11,18 +10,6 @@ import { UserProvider } from './src/context/UserContext';
 import { AttendanceProvider } from './src/context/AttendanceContext';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { notificationService } from './src/services/notificationService';
-
-// Show foreground notification banners, list entries, and sound while the app is open
-Notifications.setNotificationHandler({
-  handleNotification: async () =>
-    ({
-      shouldShowAlert: true,
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    } as any),
-});
 
 export default function App() {
   useEffect(() => {
