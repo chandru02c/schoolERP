@@ -27,6 +27,7 @@ import {
   Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useAcademic } from '../../context/AcademicContext';
 import { attendanceService, StudentAttendanceItem } from '../../services/attendanceService';
@@ -108,6 +109,7 @@ const StudentAttendanceRow = React.memo(
 
 export const TeacherAttendanceScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const goHome = useBackToHome(navigation, 'Teacher');
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { selectedSet, activeYear, assignedSets, setSelectedSet } = useAcademic();
 
@@ -407,7 +409,7 @@ export const TeacherAttendanceScreen: React.FC<{ navigation: any }> = ({ navigat
         <FlatList
           data={filteredStudents}
           keyExtractor={(item) => String(item.student_id)}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingBottom: 90 + insets.bottom }]}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (
             <StudentAttendanceRow
@@ -420,7 +422,7 @@ export const TeacherAttendanceScreen: React.FC<{ navigation: any }> = ({ navigat
       )}
 
       {/* Bottom Save Bar */}
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: 12 + insets.bottom }]}>
         <TouchableOpacity
           style={[styles.saveBtn, (isSubmitting || students.length === 0) && styles.saveBtnDisabled]}
           onPress={handleSaveAttendance}

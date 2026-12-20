@@ -28,6 +28,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useAcademic } from '../../context/AcademicContext';
 import { resultService, AcademicTermItem, ExamItem, ExamSubjectItem, GradingScaleItem, StudentExamMarkItem } from '../../services/resultService';
@@ -63,6 +64,7 @@ const DEFAULT_GRADING_SCALE: GradingScaleItem[] = [
 
 export const TeacherResultsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Teacher');
+  const insets = useSafeAreaInsets();
   const routeExamId = route?.params?.exam_id;
   const { user } = useAuth();
   const { activeYear } = useAcademic();
@@ -570,7 +572,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any; route?: any }> = 
         <FlatList
           data={filteredMarks}
           keyExtractor={(item) => String(item.student_id)}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingBottom: 90 + insets.bottom }]}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (
             <View style={styles.studentMarkCard}>
@@ -635,7 +637,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any; route?: any }> = 
       )}
 
       {/* Bottom Action Bar */}
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: 12 + insets.bottom }]}>
         <TouchableOpacity
           style={[styles.saveBtn, (!isAssigned || isSaving) && styles.btnDisabled]}
           onPress={handleSaveMarks}

@@ -15,6 +15,7 @@
     },
     "android": {
       "package": "com.fluvyntech.schoolerp",
+      "versionCode": 5,
       "googleServicesFile": "./src/google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/logo.png",
