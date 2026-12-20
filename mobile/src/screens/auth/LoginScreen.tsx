@@ -16,19 +16,21 @@
  * - Theme matching School ERP web application (#163B88, #1D4FA3, #F5F7FB)
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   ScrollView,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   TouchableOpacity,
   ActivityIndicator,
   StatusBar,
   Image,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -38,6 +40,12 @@ import { APP_CONFIG } from '../../constants';
 
 export const LoginScreen: React.FC = () => {
   const { login, isLoading, error, clearError } = useAuth();
+  const insets = useSafeAreaInsets();
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const passwordInputYRef = useRef<number>(0);
+  const cardOffsetYRef = useRef<number>(0);
+  const isPasswordFocusedRef = useRef<boolean>(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const [userType, setUserType] = useState<'TEACHER' | 'PARENT' | null>(null);
   const [emailOrPhone, setEmailOrPhone] = useState('');
@@ -45,6 +53,37 @@ export const LoginScreen: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  const scrollToPasswordField = useCallback(() => {
+    const targetY = Math.max(0, cardOffsetYRef.current + passwordInputYRef.current - 120);
+    scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
+  }, []);
+
+  // Track keyboard height for smooth edge-to-edge scrolling on Android and auto-scroll password field
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      if (Platform.OS === 'android') {
+        setKeyboardHeight(e.endCoordinates?.height || 0);
+      }
+      if (isPasswordFocusedRef.current) {
+        setTimeout(scrollToPasswordField, 50);
+      }
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      if (Platform.OS === 'android') {
+        setKeyboardHeight(0);
+      }
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [scrollToPasswordField]);
 
   // Restore remembered credentials if exists
   useEffect(() => {
@@ -94,7 +133,16 @@ export const LoginScreen: React.FC = () => {
     >
       <StatusBar barStyle="light-content" />
       <ScrollView
-        contentContainerStyle={styles.scrollContainer}
+        ref={scrollViewRef}
+        contentContainerStyle={[
+          styles.scrollContainer,
+          {
+            paddingBottom:
+              Platform.OS === 'android' && keyboardHeight > 0
+                ? keyboardHeight + 24
+                : 30 + insets.bottom,
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -113,7 +161,12 @@ export const LoginScreen: React.FC = () => {
         </LinearGradient>
 
         {/* Login Form Card */}
-        <View style={styles.cardContainer}>
+        <View
+          style={styles.cardContainer}
+          onLayout={(e) => {
+            cardOffsetYRef.current = e.nativeEvent.layout.y;
+          }}
+        >
           <Text style={styles.welcomeTitle}>Sign In</Text>
           <Text style={styles.welcomeSubtitle}>
             Select your role and enter your credentials to continue
@@ -223,7 +276,12 @@ export const LoginScreen: React.FC = () => {
           </View>
 
           {/* Password Field with Show/Hide */}
-          <View style={styles.inputGroup}>
+          <View
+            style={styles.inputGroup}
+            onLayout={(e) => {
+              passwordInputYRef.current = e.nativeEvent.layout.y;
+            }}
+          >
             <Text style={styles.inputLabel}>Password</Text>
             <View style={styles.inputWrapper}>
               <Ionicons name="lock-closed-outline" size={20} color={colors.primary} style={styles.inputIcon} />
@@ -238,6 +296,13 @@ export const LoginScreen: React.FC = () => {
                     setValidationError(null);
                     clearError();
                   }
+                }}
+                onFocus={() => {
+                  isPasswordFocusedRef.current = true;
+                  setTimeout(scrollToPasswordField, 100);
+                }}
+                onBlur={() => {
+                  isPasswordFocusedRef.current = false;
                 }}
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
