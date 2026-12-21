@@ -2,7 +2,7 @@ import { colors } from '../shared/theme/colors';
 
 export const APP_CONFIG = {
   appName: 'School ERP',
-  packageName: 'com.schoolerp.mobile',
+  packageName: 'com.fluvyntech.school',
   version: '1.0.0',
   defaultOrgId: 1001,
   defaultOrgName: 'Global International School',

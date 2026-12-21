@@ -1,4 +1,4 @@
-package com.fluvyntech.schoolerp
+package com.fluvyntech.school
 import expo.modules.splashscreen.SplashScreenManager
 
 import android.os.Build

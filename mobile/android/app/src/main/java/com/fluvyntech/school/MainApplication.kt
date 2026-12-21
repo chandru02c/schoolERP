@@ -1,4 +1,4 @@
-package com.fluvyntech.schoolerp
+package com.fluvyntech.school
 
 import android.app.Application
 import android.content.res.Configuration
