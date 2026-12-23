@@ -68,7 +68,7 @@ export const NotificationCenterScreen: React.FC = () => {
     setIsRefreshing(true);
     try {
       notificationService.registerDeviceTokenWithBackend().catch(() => {});
-      const res = await notificationService.getNotifications({ limit: 50 });
+      const res = await notificationService.getNotifications({ limit: 20, offset: 0 });
       dispatch(
         setNotifications({
           items: res.notifications.map(mapToReduxItem),
@@ -91,7 +91,7 @@ export const NotificationCenterScreen: React.FC = () => {
     try {
       const res = await notificationService.getNotifications({
         since_timestamp: latestTimestamp || undefined,
-        limit: 30,
+        limit: 20,
       });
 
       if (res.notifications && res.notifications.length > 0) {

@@ -26,8 +26,9 @@ import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { colors } from '../../theme';
 import { useBackToHome } from '../../hooks/useBackToHome';
 
-export const ParentCalendarScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const ParentCalendarScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Parent');
+  const fromNotification = Boolean(route?.params?.fromNotification);
   const [events, setEvents] = useState<CalendarEventItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -114,7 +115,8 @@ export const ParentCalendarScreen: React.FC<{ navigation: any }> = ({ navigation
   return (
     <View style={styles.container}>
       <OrganizationHeader
-        showBack={false}
+        showBack={fromNotification}
+        onBack={fromNotification ? goHome : undefined}
         onProfilePress={() => navigation.navigate('ParentProfileTab')}
       />
 

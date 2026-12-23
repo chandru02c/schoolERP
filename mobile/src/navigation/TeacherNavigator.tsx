@@ -10,6 +10,7 @@ import { View, StyleSheet, Text, Platform } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
 
 // Screens
@@ -31,6 +32,10 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
 const TeacherTabNavigator: React.FC = () => {
+  const insets = useSafeAreaInsets();
+  const bottomPadding = Platform.OS === 'ios' ? Math.max(insets.bottom, 24) : 8 + insets.bottom;
+  const tabBarHeight = (Platform.OS === 'ios' ? 60 : 56) + bottomPadding;
+
   return (
     <Tab.Navigator
       initialRouteName="TeacherHomeTab"
@@ -43,8 +48,8 @@ const TeacherTabNavigator: React.FC = () => {
           backgroundColor: colors.card,
           borderTopWidth: 1,
           borderTopColor: colors.borderLight,
-          height: Platform.OS === 'ios' ? 84 : 64,
-          paddingBottom: Platform.OS === 'ios' ? 24 : 8,
+          height: tabBarHeight,
+          paddingBottom: bottomPadding,
           paddingTop: 8,
           elevation: 10,
           shadowColor: '#163B88',

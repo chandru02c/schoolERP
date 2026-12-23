@@ -28,6 +28,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useAcademic } from '../../context/AcademicContext';
 import { resultService, AcademicTermItem, ExamItem, ExamSubjectItem, GradingScaleItem, StudentExamMarkItem } from '../../services/resultService';
@@ -61,8 +62,10 @@ const DEFAULT_GRADING_SCALE: GradingScaleItem[] = [
   { grade: 'F', min_percentage: 0, max_percentage: 34 },
 ];
 
-export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const TeacherResultsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Teacher');
+  const insets = useSafeAreaInsets();
+  const routeExamId = route?.params?.exam_id;
   const { user } = useAuth();
   const { activeYear } = useAcademic();
 
@@ -194,17 +197,25 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
   // Set default selected exam & subject once groupedExams are loaded
   useEffect(() => {
     if (groupedExams.length > 0 && (!selectedExam || !groupedExams.some((g) => g.key === selectedExam.key))) {
-      const first = groupedExams[0];
+      const matched = routeExamId
+        ? groupedExams.find(
+            (g) => Number(g.exam_id) === Number(routeExamId) || g.subjects.some((s) => Number(s.exam_id) === Number(routeExamId))
+          )
+        : undefined;
+      const first = matched || groupedExams[0];
       setSelectedExam(first);
       if (first.subjects.length > 0) {
-        const assigned = first.subjects.find((s) => s.is_assigned_to_teacher !== false) || first.subjects[0];
+        const matchedSubject = routeExamId
+          ? first.subjects.find((s) => Number(s.exam_id) === Number(routeExamId))
+          : undefined;
+        const assigned = matchedSubject || first.subjects.find((s) => s.is_assigned_to_teacher !== false) || first.subjects[0];
         setSelectedSubject(assigned);
       }
-    } else if (groupedExams.length === 0) {
+    } else if (groupedExams.length === 0 && (selectedExam !== null || selectedSubject !== null)) {
       setSelectedExam(null);
       setSelectedSubject(null);
     }
-  }, [groupedExams, selectedExam]);
+  }, [groupedExams, selectedExam, selectedSubject, routeExamId]);
 
   // Check if logged-in teacher is assigned to enter marks for selected subject
   const isAssigned = useMemo(() => {
@@ -561,7 +572,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
         <FlatList
           data={filteredMarks}
           keyExtractor={(item) => String(item.student_id)}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingBottom: 90 + insets.bottom }]}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (
             <View style={styles.studentMarkCard}>
@@ -626,7 +637,7 @@ export const TeacherResultsScreen: React.FC<{ navigation: any }> = ({ navigation
       )}
 
       {/* Bottom Action Bar */}
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: 12 + insets.bottom }]}>
         <TouchableOpacity
           style={[styles.saveBtn, (!isAssigned || isSaving) && styles.btnDisabled]}
           onPress={handleSaveMarks}

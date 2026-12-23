@@ -27,12 +27,40 @@ function isInsideStackWithHistory(navigation: any): boolean {
   return false;
 }
 
+function isOpenedFromNotification(navigation: any): boolean {
+  try {
+    const state = typeof navigation?.getState === 'function' ? navigation.getState() : null;
+    if (state && Array.isArray(state.routes) && typeof state.index === 'number') {
+      const currentRoute = state.routes[state.index];
+      return Boolean(currentRoute?.params?.fromNotification);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function useBackToHome(navigation: any, module: 'Teacher' | 'Parent') {
   const navigateToHome = useCallback(() => {
     const isTeacher = module === 'Teacher';
     const rootTabs = isTeacher ? 'TeacherTabs' : 'ParentMainTabs';
     const homeTab = isTeacher ? 'TeacherHomeTab' : 'ParentHomeTab';
     const fallbackHome = isTeacher ? 'TeacherHome' : 'ParentHome';
+    const notificationScreen = isTeacher ? 'TeacherNotifications' : 'ParentNotifications';
+
+    // When opened from Notification screen, return to the Notification screen
+    if (isOpenedFromNotification(navigation)) {
+      try {
+        if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
+          navigation.goBack();
+          return;
+        }
+        navigation.navigate(notificationScreen);
+        return;
+      } catch {
+        // Fallback to standard Home behavior if goBack fails
+      }
+    }
 
     // 1. If inside a stack navigator with active history, safely pop to top
     if (isInsideStackWithHistory(navigation)) {

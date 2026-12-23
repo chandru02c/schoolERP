@@ -41,6 +41,73 @@ function respond(statusCode, success, message, data = null, error = null) {
 
 const MANAGE_NOTIF_SQL = 'CALL school.sp_manage_notification($1::VARCHAR, $2::BIGINT, $3::JSONB, $4::BIGINT, NULL);';
 
+async function validateOrgUserAccess(dbQueryRaw, orgId, userId, userType = '') {
+    if (!orgId || orgId <= 0 || !userId || userId <= 0) {
+        return false;
+    }
+
+    const cleanRole = String(userType || '').trim().toUpperCase();
+    if (cleanRole === 'PARENT') {
+        const rows = await dbQueryRaw(
+            `SELECT 1
+             FROM school.mobile_user_credentials
+             WHERE id = $1::BIGINT
+               AND org_id = $2::BIGINT
+               AND UPPER(user_type) = 'PARENT'
+               AND UPPER(status) = 'ACTIVE'
+             LIMIT 1;`,
+            [userId, orgId]
+        );
+        return Array.isArray(rows) && rows.length > 0;
+    }
+
+    if (cleanRole === 'TEACHER') {
+        const rows = await dbQueryRaw(
+            `SELECT 1
+             WHERE EXISTS (
+                 SELECT 1
+                 FROM school.teacher_details
+                 WHERE teacher_id = $1::BIGINT
+                   AND org_id = $2::BIGINT
+                   AND COALESCE(is_deleted, FALSE) = FALSE
+             )
+             OR EXISTS (
+                 SELECT 1
+                 FROM school.mobile_user_credentials
+                 WHERE teacher_id = $1::BIGINT
+                   AND org_id = $2::BIGINT
+                   AND UPPER(user_type) = 'TEACHER'
+                   AND UPPER(status) = 'ACTIVE'
+             );`,
+            [userId, orgId]
+        );
+        return Array.isArray(rows) && rows.length > 0;
+    }
+
+    const rows = await dbQueryRaw(
+        `SELECT 1
+         WHERE EXISTS (
+             SELECT 1
+             FROM school.teacher_details
+             WHERE teacher_id = $1::BIGINT
+               AND org_id = $2::BIGINT
+               AND COALESCE(is_deleted, FALSE) = FALSE
+         )
+         OR EXISTS (
+             SELECT 1
+             FROM school.mobile_user_credentials
+             WHERE org_id = $2::BIGINT
+               AND UPPER(status) = 'ACTIVE'
+               AND (
+                   (UPPER(user_type) = 'PARENT' AND id = $1::BIGINT)
+                   OR (UPPER(user_type) = 'TEACHER' AND teacher_id = $1::BIGINT)
+               )
+         );`,
+        [userId, orgId]
+    );
+    return Array.isArray(rows) && rows.length > 0;
+}
+
 export const handler = async (event) => {
     const method = (
         event.httpMethod ||
@@ -110,11 +177,28 @@ export const handler = async (event) => {
     }
 
     // Security & User Scoping Check
+    const requestUserType = String(
+        headers['x-user-type'] ||
+        headers['X-User-Type'] ||
+        headers['user_type'] ||
+        queryParams.user_type ||
+        body.role_type ||
+        body.user_type ||
+        ''
+    ).trim().toUpperCase();
+
     if (action !== 'SEND_NOTIFICATION' && (!userId || userId <= 0)) {
         return respond(400, false, 'user_id is required in header, query parameters, or body.');
     }
 
     try {
+        if (action !== 'SEND_NOTIFICATION') {
+            const hasUserAccess = await validateOrgUserAccess(dbQueryRaw, orgId, userId, requestUserType);
+            if (!hasUserAccess) {
+                return respond(403, false, 'Unauthorized user access for this organization.');
+            }
+        }
+
         // ── 1. REGISTER / UPDATE DEVICE TOKEN ─────────────────────────────────
         if (action === 'REGISTER_DEVICE_TOKEN') {
             const fcmToken = String(body.fcm_token || body.token || queryParams.fcm_token || '').trim();
@@ -139,7 +223,7 @@ export const handler = async (event) => {
                 orgId
             );
 
-            const roleType = body.role_type || body.user_type || headers['user_type'] || 'PARENT';
+            const roleType = body.role_type || body.user_type || requestUserType || 'PARENT';
             const payload = {
                 user_id: userId,
                 role_type: roleType,
@@ -157,20 +241,45 @@ export const handler = async (event) => {
         // ── 2. GET NOTIFICATIONS ──────────────────────────────────────────────
         if (action === 'GET_NOTIFICATIONS') {
             const sinceTimestamp = queryParams.since_timestamp || queryParams.since || body.since_timestamp || null;
-            const limit = Number(queryParams.limit || body.limit || 50);
-
-            // Fetch unread count for this user in tenant
-            const unreadRes = await dbQueryRaw(
-                `SELECT COUNT(*)::INT AS unread_count
-                 FROM school.notification_master
-                 WHERE org_id = $1::BIGINT
-                   AND user_id = $2::BIGINT
-                   AND is_read = FALSE;`,
-                [orgId, userId]
+            const parsedLimit = Number(queryParams.limit || body.limit || 20);
+            const limit = Math.min(
+                Math.max(Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 20, 1),
+                20
             );
-            const unreadCount = unreadRes?.[0]?.unread_count || 0;
+            const parsedPage = Number(queryParams.page || body.page || 0);
+            const rawOffset =
+                queryParams.offset !== undefined
+                    ? Number(queryParams.offset)
+                    : body.offset !== undefined
+                    ? Number(body.offset)
+                    : parsedPage > 0
+                    ? (Math.floor(parsedPage) - 1) * limit
+                    : 0;
+            const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
 
-            // Fetch notifications with since_timestamp filter if provided (for delta refresh)
+            const scopedRole = requestUserType === 'TEACHER' || requestUserType === 'PARENT' ? requestUserType : null;
+
+            // Fetch total & unread count for this user in tenant
+            const countParams = [orgId, userId];
+            let countWhere = `WHERE org_id = $1::BIGINT AND user_id = $2::BIGINT`;
+            if (scopedRole) {
+                countParams.push(scopedRole);
+                countWhere += ` AND (role_type IS NULL OR UPPER(role_type) IN ($${countParams.length}::VARCHAR, 'GENERAL'))`;
+            }
+
+            const countRes = await dbQueryRaw(
+                `SELECT
+                    COUNT(*)::INT AS total_count,
+                    COUNT(*) FILTER (WHERE is_read = FALSE)::INT AS unread_count
+                 FROM school.notification_master
+                 ${countWhere};`,
+                countParams
+            );
+            const totalCount = Number(countRes?.[0]?.total_count || 0);
+            const unreadCount = Number(countRes?.[0]?.unread_count || 0);
+
+            // Fetch paginated notifications (max 20 per API call)
+            const params = [orgId, userId];
             let query = `
                 SELECT
                     notification_id,
@@ -189,23 +298,32 @@ export const handler = async (event) => {
                 WHERE org_id = $1::BIGINT
                   AND user_id = $2::BIGINT
             `;
-            const params = [orgId, userId];
+
+            if (scopedRole) {
+                params.push(scopedRole);
+                query += ` AND (role_type IS NULL OR UPPER(role_type) IN ($${params.length}::VARCHAR, 'GENERAL'))`;
+            }
 
             if (sinceTimestamp) {
                 params.push(sinceTimestamp);
                 query += ` AND created_on > $${params.length}::TIMESTAMPTZ`;
             }
 
-            params.push(limit);
-            query += ` ORDER BY created_on DESC LIMIT $${params.length};`;
+            params.push(limit, offset);
+            query += ` ORDER BY created_on DESC, notification_id DESC LIMIT $${params.length - 1} OFFSET $${params.length};`;
 
             const rows = await dbQueryRaw(query, params);
+            const fetchedRows = rows || [];
 
             return respond(200, true, 'Notifications retrieved successfully.', {
-                notifications: rows || [],
+                notifications: fetchedRows,
                 unread_count: unreadCount,
-                total_fetched: (rows || []).length,
-                latest_timestamp: rows?.[0]?.created_on || null
+                total_count: totalCount,
+                total_fetched: fetchedRows.length,
+                limit,
+                offset,
+                has_more: offset + fetchedRows.length < totalCount,
+                latest_timestamp: fetchedRows[0]?.created_on || null
             });
         }
 
@@ -216,30 +334,40 @@ export const handler = async (event) => {
                 return respond(400, false, 'notification_id is required.');
             }
 
-            await dbExecute(
-                `UPDATE school.notification_master
+            const scopedRole = requestUserType === 'TEACHER' || requestUserType === 'PARENT' ? requestUserType : null;
+            const markParams = [orgId, userId, notificationId];
+            let markSql = `UPDATE school.notification_master
                  SET is_read = TRUE
                  WHERE org_id = $1::BIGINT
                    AND user_id = $2::BIGINT
-                   AND notification_id = $3::BIGINT;`,
-                [orgId, userId, notificationId],
-                orgId
-            );
+                   AND notification_id = $3::BIGINT`;
+            if (scopedRole) {
+                markParams.push(scopedRole);
+                markSql += ` AND (role_type IS NULL OR UPPER(role_type) IN ($${markParams.length}::VARCHAR, 'GENERAL'))`;
+            }
+            markSql += ';';
+
+            await dbExecute(markSql, markParams, orgId);
 
             return respond(200, true, 'Notification marked as read.', { notification_id: notificationId });
         }
 
         // ── 4. MARK ALL NOTIFICATIONS AS READ ─────────────────────────────────
         if (action === 'MARK_ALL_READ') {
-            await dbExecute(
-                `UPDATE school.notification_master
+            const scopedRole = requestUserType === 'TEACHER' || requestUserType === 'PARENT' ? requestUserType : null;
+            const markAllParams = [orgId, userId];
+            let markAllSql = `UPDATE school.notification_master
                  SET is_read = TRUE
                  WHERE org_id = $1::BIGINT
                    AND user_id = $2::BIGINT
-                   AND is_read = FALSE;`,
-                [orgId, userId],
-                orgId
-            );
+                   AND is_read = FALSE`;
+            if (scopedRole) {
+                markAllParams.push(scopedRole);
+                markAllSql += ` AND (role_type IS NULL OR UPPER(role_type) IN ($${markAllParams.length}::VARCHAR, 'GENERAL'))`;
+            }
+            markAllSql += ';';
+
+            await dbExecute(markAllSql, markAllParams, orgId);
 
             return respond(200, true, 'All notifications marked as read.');
         }

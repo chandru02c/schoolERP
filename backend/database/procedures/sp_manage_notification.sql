@@ -35,7 +35,9 @@ DECLARE
     v_ref_id            VARCHAR;
     v_metadata          JSONB;
     v_since_ts          TIMESTAMPTZ;
-    v_limit             INT := 50;
+    v_limit             INT := 20;
+    v_offset            INT := 0;
+    v_total_count       INT := 0;
     v_unread_count      INT := 0;
     v_notifications     JSONB := '[]'::jsonb;
 BEGIN
@@ -112,21 +114,24 @@ BEGIN
         IF p_payload->>'since_timestamp' IS NOT NULL AND p_payload->>'since_timestamp' <> '' THEN
             v_since_ts := (p_payload->>'since_timestamp')::TIMESTAMPTZ;
         END IF;
-        v_limit := COALESCE(NULLIF(p_payload->>'limit', '')::INT, 50);
+        v_limit := LEAST(GREATEST(COALESCE(NULLIF(p_payload->>'limit', '')::INT, 20), 1), 20);
+        v_offset := GREATEST(COALESCE(NULLIF(p_payload->>'offset', '')::INT, 0), 0);
 
         IF v_user_id IS NULL OR v_user_id <= 0 THEN
             p_result := jsonb_build_object('success', FALSE, 'message', 'user_id is required.');
             RETURN;
         END IF;
 
-        -- Count total unread notifications for this user in tenant
-        SELECT COUNT(*) INTO v_unread_count
+        -- Count total and unread notifications for this user in tenant
+        SELECT
+            COUNT(*)::INT,
+            COUNT(*) FILTER (WHERE is_read = FALSE)::INT
+        INTO v_total_count, v_unread_count
         FROM school.notification_master
         WHERE org_id = p_org_id
-          AND user_id = v_user_id
-          AND is_read = FALSE;
+          AND user_id = v_user_id;
 
-        -- Select notifications (filtered by since_timestamp if supplied for delta refresh)
+        -- Select paginated notifications (filtered by since_timestamp if supplied for delta refresh)
         SELECT COALESCE(jsonb_agg(row_to_json(n)), '[]'::jsonb)
         INTO v_notifications
         FROM (
@@ -147,8 +152,9 @@ BEGIN
             WHERE org_id = p_org_id
               AND user_id = v_user_id
               AND (v_since_ts IS NULL OR created_on > v_since_ts)
-            ORDER BY created_on DESC
+            ORDER BY created_on DESC, notification_id DESC
             LIMIT v_limit
+            OFFSET v_offset
         ) n;
 
         p_result := jsonb_build_object(
@@ -156,7 +162,11 @@ BEGIN
             'data', jsonb_build_object(
                 'notifications', v_notifications,
                 'unread_count', v_unread_count,
-                'total_fetched', jsonb_array_length(v_notifications)
+                'total_count', v_total_count,
+                'total_fetched', jsonb_array_length(v_notifications),
+                'limit', v_limit,
+                'offset', v_offset,
+                'has_more', (v_offset + jsonb_array_length(v_notifications)) < v_total_count
             ),
             'timestamp', CURRENT_TIMESTAMP
         );

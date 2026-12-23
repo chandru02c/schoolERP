@@ -26,9 +26,10 @@ Notifications.setNotificationHandler({
 
 export default function App() {
   useEffect(() => {
-    // Initialize push notification channel & permissions on launch;
-    // tap listeners with navigationRef are wired inside RootNavigator.
-    notificationService.registerForPushNotifications();
+    // Only prepare the Android notification channel on launch.
+    // Notification permission popup and token registration run immediately after login
+    // (AuthContext.login / restoreSession) so the prompt never fires over the SplashScreen.
+    notificationService.setupNotificationChannel().catch(() => {});
   }, []);
 
   return (

@@ -1,16 +1,11 @@
 {
   "expo": {
-    "name": "School ERP",
-    "slug": "school-erp-mobile",
+    "name": "One-organization",
+    "slug": "one-organization",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icons/logo.jpg",
+    "icon": "./assets/icons/logo.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": false,
-    "splash": {
-      "backgroundColor": "#163B88",
-      "resizeMode": "contain"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.schoolerp.mobile",
@@ -19,10 +14,11 @@
       }
     },
     "android": {
-      "package": "com.fluvyntech.schoolerp",
-      "googleServicesFile": "./src/google-services.json",
+      "package": "com.fluvyntech.school",
+      "versionCode": 7,
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icons/logo.jpg",
+        "foregroundImage": "./assets/icons/logo.png",
         "backgroundColor": "#163B88"
       },
       "permissions": [
@@ -38,6 +34,24 @@
       "expo-font",
       "expo-image-picker",
       [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#163B88",
+          "image": "./assets/icons/logo.png",
+          "resizeMode": "contain"
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 37,
+            "targetSdkVersion": 36,
+            "buildToolsVersion": "36.0.0"
+          }
+        }
+      ],
+      [
         "expo-notifications",
         {
           "defaultChannel": "default"
@@ -46,8 +60,9 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "f4180733-1200-49bd-b75a-0a65a7dd443d"
+        "projectId": "398e9544-cf02-40c7-8fea-bb9381f9c48d"
       }
-    }
+    },
+    "owner": "fluvyntechs-team"
   }
 }

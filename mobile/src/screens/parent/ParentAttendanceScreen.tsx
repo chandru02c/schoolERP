@@ -16,8 +16,7 @@
  * - Uses real backend endpoints (GET_STUDENT_REPORT, GET_HISTORY)
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -31,7 +30,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useUser, StudentChild } from '../../context/UserContext';
 import { useAcademic } from '../../context/AcademicContext';
-import { attendanceService } from '../../services/attendanceService';
+import {
+  attendanceService,
+  CalculatedDayAttendance,
+  MAX_ATTENDANCE_RANGE_DAYS,
+  normalizeDateString,
+  shiftIsoDate,
+} from '../../services/attendanceService';
 import { colors } from '../../theme';
 import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { useBackToHome } from '../../hooks/useBackToHome';
@@ -57,16 +62,13 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> 
   });
 
   const [calcStartDate, setCalcStartDate] = useState<string>('');
-  const [historyRecords, setHistoryRecords] = useState<Array<{
-    date: string;
-    dayName?: string;
-    morning_status?: 'PRESENT' | 'ABSENT' | 'HOLIDAY';
-    afternoon_status?: 'PRESENT' | 'ABSENT' | 'HOLIDAY';
-    status: 'PRESENT' | 'ABSENT' | 'HOLIDAY' | 'SUNDAY';
-    isSchoolDay?: boolean;
-    holidayName?: string;
-    remarks?: string;
-  }>>([]);
+  const [historyRecords, setHistoryRecords] = useState<CalculatedDayAttendance[]>([]);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+
+  const oldestLoadedStartRef = useRef<string | null>(null);
+  const earliestStartDateRef = useRef<string | null>(null);
+  const holidaysCacheRef = useRef<any[]>([]);
 
   const routeStudentId = route?.params?.student_id || route?.params?.studentId;
 
@@ -75,6 +77,28 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> 
       selectStudentById(routeStudentId);
     }
   }, [routeStudentId, selectStudentById]);
+
+  const extractAbsentRecords = (reportRes: any, studentId: number | string): any[] => {
+    const studentsList = Array.isArray(reportRes?.students)
+      ? reportRes.students
+      : Array.isArray(reportRes?.data?.students)
+      ? reportRes.data.students
+      : [];
+
+    const studentData =
+      studentsList.find((s: any) => String(s.student_id) === String(studentId)) || studentsList[0];
+
+    if (Array.isArray(reportRes?.absent_records) && reportRes.absent_records.length > 0) {
+      return reportRes.absent_records;
+    }
+    if (Array.isArray(studentData?.absent_records) && studentData.absent_records.length > 0) {
+      return studentData.absent_records;
+    }
+    if (Array.isArray(reportRes?.data?.absent_records) && reportRes.data.absent_records.length > 0) {
+      return reportRes.data.absent_records;
+    }
+    return [];
+  };
 
   const loadAttendance = useCallback(async () => {
     if (!activeStudent) {
@@ -85,25 +109,46 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> 
         attendance_percentage: 0,
       });
       setHistoryRecords([]);
+      setHasMore(false);
+      oldestLoadedStartRef.current = null;
+      earliestStartDateRef.current = null;
       setIsLoading(false);
       setRefreshing(false);
       return;
     }
 
     try {
-      // 1. Fetch Student Attendance Report, active academic year, holidays and absent exceptions
-      const reportRes = await attendanceService.getStudentReport(
-        activeStudent.student_id,
-        activeYear?.academic_year_id ? { academic_year_id: activeYear.academic_year_id } : undefined
-      );
+      const todayStr = normalizeDateString(new Date());
+      const initialStart = shiftIsoDate(todayStr, -(MAX_ATTENDANCE_RANGE_DAYS - 1));
+      const knownYearStart = normalizeDateString(activeYear?.start_date);
+      const requestedStart = knownYearStart && initialStart < knownYearStart ? knownYearStart : initialStart;
 
-      const startDate =
+      // 1. Fetch latest 30 calendar days for Student Attendance Report + full-year summary
+      const reportRes = await attendanceService.getStudentReport(activeStudent.student_id, {
+        ...(activeYear?.academic_year_id ? { academic_year_id: activeYear.academic_year_id } : {}),
+        start_date: requestedStart,
+        end_date: todayStr,
+      });
+
+      const rawAcademicStart =
+        reportRes?.summary?.start_date ||
+        reportRes?.pagination?.earliest_date ||
         reportRes?.academic_year?.start_date ||
         reportRes?.academic_year?.academic_year_start ||
         reportRes?.data?.academic_year?.start_date ||
         reportRes?.data?.academic_year?.academic_year_start ||
         activeYear?.start_date ||
         '2026-06-01';
+      let earliestStartDate = normalizeDateString(rawAcademicStart) || '2026-06-01';
+      if (earliestStartDate > todayStr) {
+        earliestStartDate = todayStr;
+      }
+
+      const windowEnd = normalizeDateString(reportRes?.pagination?.end_date) || todayStr;
+      let windowStart = normalizeDateString(reportRes?.pagination?.start_date) || requestedStart;
+      if (windowStart < earliestStartDate) {
+        windowStart = earliestStartDate;
+      }
 
       let holidays: any[] = [];
       if (Array.isArray(reportRes?.holidays) && reportRes.holidays.length > 0) {
@@ -117,63 +162,51 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> 
           holidays = [];
         }
       }
+      holidaysCacheRef.current = holidays;
 
-      // Find student data if returned in students list
-      const studentsList = Array.isArray(reportRes?.students)
-        ? reportRes.students
-        : Array.isArray(reportRes?.data?.students)
-        ? reportRes.data.students
-        : [];
+      const absentRecords = extractAbsentRecords(reportRes, activeStudent.student_id);
 
-      const studentData = studentsList.find(
-        (s: any) => String(s.student_id) === String(activeStudent.student_id)
-      ) || studentsList[0];
-
-      let absentRecords: any[] = [];
-      if (Array.isArray(reportRes?.absent_records) && reportRes.absent_records.length > 0) {
-        absentRecords = reportRes.absent_records;
-      } else if (Array.isArray(studentData?.absent_records) && studentData.absent_records.length > 0) {
-        absentRecords = studentData.absent_records;
-      } else if (Array.isArray(reportRes?.data?.absent_records) && reportRes.data.absent_records.length > 0) {
-        absentRecords = reportRes.data.absent_records;
-      }
-
-      // Fallback: If no absent records yet, check getHistory for this student
-      if (absentRecords.length === 0) {
-        try {
-          const histRes = await attendanceService.getHistory({ student_id: activeStudent.student_id });
-          const rawHist = Array.isArray(histRes) ? histRes : histRes?.history || histRes?.data || [];
-          if (Array.isArray(rawHist) && rawHist.length > 0) {
-            absentRecords = rawHist.filter(
-              (item: any) =>
-                item.status === 'ABSENT' ||
-                item.status_id === 2 ||
-                item.morning_status === 'ABSENT' ||
-                item.afternoon_status === 'ABSENT'
-            );
-          }
-        } catch (hErr) {
-          console.warn('[ParentAttendanceScreen] Fallback history fetch error:', hErr);
-        }
-      }
-
-      // 2. Calculate attendance using exception-based calculation
-      const calcResult = attendanceService.calculateParentAttendance({
-        startDate,
-        endDate: new Date(),
+      // 2. Calculate 30-day Daily Attendance Log (latest first)
+      const windowCalc = attendanceService.calculateParentAttendance({
+        startDate: windowStart,
+        endDate: windowEnd,
         absentRecords,
         holidays,
       });
 
-      setReport({
-        total_working_days: calcResult.total_working_days,
-        absent_days: calcResult.absent_days,
-        present_days: calcResult.present_days,
-        attendance_percentage: calcResult.attendance_percentage,
-      });
+      // Use backend full-year summary if present, otherwise preserve exception-based fallback
+      if (reportRes?.summary) {
+        setReport({
+          total_working_days: Number(reportRes.summary.total_working_days || 0),
+          absent_days: Number(reportRes.summary.absent_days || 0),
+          present_days: Number(reportRes.summary.present_days || 0),
+          attendance_percentage: Number(reportRes.summary.attendance_percentage ?? 100),
+        });
+        setCalcStartDate(normalizeDateString(reportRes.summary.start_date) || earliestStartDate);
+      } else {
+        const fullCalc = attendanceService.calculateParentAttendance({
+          startDate: earliestStartDate,
+          endDate: todayStr,
+          absentRecords,
+          holidays,
+        });
+        setReport({
+          total_working_days: fullCalc.total_working_days,
+          absent_days: fullCalc.absent_days,
+          present_days: fullCalc.present_days,
+          attendance_percentage: fullCalc.attendance_percentage,
+        });
+        setCalcStartDate(fullCalc.start_date);
+      }
 
-      setHistoryRecords(calcResult.daily_records);
-      setCalcStartDate(calcResult.start_date);
+      setHistoryRecords(windowCalc.daily_records);
+      oldestLoadedStartRef.current = windowStart;
+      earliestStartDateRef.current = earliestStartDate;
+      setHasMore(
+        typeof reportRes?.pagination?.has_more === 'boolean'
+          ? reportRes.pagination.has_more && windowStart > earliestStartDate
+          : windowStart > earliestStartDate
+      );
     } catch (err) {
       console.warn('[ParentAttendanceScreen] Error loading attendance:', err);
     } finally {
@@ -184,20 +217,82 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> 
 
   useEffect(() => {
     setHistoryRecords([]);
+    setHasMore(false);
+    oldestLoadedStartRef.current = null;
+    earliestStartDateRef.current = null;
     setIsLoading(true);
     loadAttendance();
   }, [loadAttendance]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadAttendance();
-    }, [loadAttendance])
-  );
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     loadAttendance();
   }, [loadAttendance]);
+
+  const handleShowMore = useCallback(async () => {
+    if (
+      isLoadingMore ||
+      isLoading ||
+      refreshing ||
+      !hasMore ||
+      !activeStudent ||
+      !oldestLoadedStartRef.current ||
+      !earliestStartDateRef.current
+    ) {
+      return;
+    }
+
+    const earliestStart = earliestStartDateRef.current;
+    const prevEnd = shiftIsoDate(oldestLoadedStartRef.current, -1);
+    if (prevEnd < earliestStart) {
+      setHasMore(false);
+      return;
+    }
+
+    const rawPrevStart = shiftIsoDate(prevEnd, -(MAX_ATTENDANCE_RANGE_DAYS - 1));
+    const prevStart = rawPrevStart < earliestStart ? earliestStart : rawPrevStart;
+
+    setIsLoadingMore(true);
+    try {
+      const reportRes = await attendanceService.getStudentReport(activeStudent.student_id, {
+        ...(activeYear?.academic_year_id ? { academic_year_id: activeYear.academic_year_id } : {}),
+        start_date: prevStart,
+        end_date: prevEnd,
+      });
+
+      const resolvedStart = normalizeDateString(reportRes?.pagination?.start_date) || prevStart;
+      const resolvedEnd = normalizeDateString(reportRes?.pagination?.end_date) || prevEnd;
+      const absentRecords = extractAbsentRecords(reportRes, activeStudent.student_id);
+      const pageHolidays =
+        Array.isArray(reportRes?.holidays) && reportRes.holidays.length > 0
+          ? reportRes.holidays
+          : holidaysCacheRef.current;
+
+      const olderCalc = attendanceService.calculateParentAttendance({
+        startDate: resolvedStart,
+        endDate: resolvedEnd,
+        absentRecords,
+        holidays: pageHolidays,
+      });
+
+      setHistoryRecords((prev) => {
+        const existingDates = new Set(prev.map((r) => r.date));
+        const uniqueOlder = olderCalc.daily_records.filter((r) => !existingDates.has(r.date));
+        return [...prev, ...uniqueOlder].sort((a, b) => b.date.localeCompare(a.date));
+      });
+
+      oldestLoadedStartRef.current = resolvedStart;
+      setHasMore(
+        typeof reportRes?.pagination?.has_more === 'boolean'
+          ? reportRes.pagination.has_more && resolvedStart > earliestStart
+          : resolvedStart > earliestStart
+      );
+    } catch (err) {
+      console.warn('[ParentAttendanceScreen] Show More error:', err);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }, [isLoadingMore, isLoading, refreshing, hasMore, activeStudent, activeYear?.academic_year_id]);
 
   const getStatusBadgeStyle = (status: string) => {
     switch (status) {
@@ -346,7 +441,7 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> 
                   const isAfternoonPresent = record.afternoon_status === 'PRESENT';
 
                   return (
-                    <View key={index} style={styles.recordCard}>
+                    <View key={record.date || index} style={styles.recordCard}>
                       <View style={styles.recordDateBox}>
                         <Text style={styles.recordDateDay}>{dy || '01'}</Text>
                         <Text style={styles.recordDateMonth}>{monthStr || 'NOV'}</Text>
@@ -427,6 +522,24 @@ export const ParentAttendanceScreen: React.FC<{ navigation: any; route?: any }> 
                     </View>
                   );
                 })
+              )}
+
+              {hasMore && (
+                <TouchableOpacity
+                  style={[styles.showMoreBtn, isLoadingMore && styles.showMoreBtnDisabled]}
+                  onPress={handleShowMore}
+                  disabled={isLoadingMore}
+                  activeOpacity={0.75}
+                >
+                  {isLoadingMore ? (
+                    <View style={styles.showMoreLoadingRow}>
+                      <ActivityIndicator size="small" color={colors.primary} />
+                      <Text style={styles.showMoreText}>Loading previous 30 days...</Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.showMoreText}>Show More</Text>
+                  )}
+                </TouchableOpacity>
               )}
             </View>
           </>
@@ -717,5 +830,29 @@ const styles = StyleSheet.create({
   sessionPillText: {
     fontSize: 10,
     fontWeight: '800',
+  },
+  showMoreBtn: {
+    marginTop: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  showMoreBtnDisabled: {
+    opacity: 0.7,
+  },
+  showMoreLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  showMoreText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primary,
   },
 });

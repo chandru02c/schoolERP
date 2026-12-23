@@ -1,5 +1,7 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { TeacherTabParamList } from '../../navigation/types';
 import { colors } from '../../shared/theme';
@@ -19,6 +21,9 @@ const Tab = createBottomTabNavigator<TeacherTabParamList>();
 
 export const TeacherTabNavigator: React.FC = () => {
   const { unreadCount } = useAppSelector((state) => state.notification);
+  const insets = useSafeAreaInsets();
+  const bottomPadding = Platform.OS === 'ios' ? Math.max(insets.bottom, 8) : 8 + insets.bottom;
+  const tabBarHeight = 52 + bottomPadding;
   return (
     <Tab.Navigator
       screenOptions={{
@@ -29,8 +34,8 @@ export const TeacherTabNavigator: React.FC = () => {
           backgroundColor: colors.white,
           borderTopColor: colors.neutralLight,
           borderTopWidth: 1,
-          height: 60,
-          paddingBottom: 8,
+          height: tabBarHeight,
+          paddingBottom: bottomPadding,
           paddingTop: 6,
         },
         tabBarLabelStyle: {

@@ -27,8 +27,9 @@ import { OrganizationHeader } from '../../components/OrganizationHeader';
 import { colors } from '../../theme';
 import { useBackToHome } from '../../hooks/useBackToHome';
 
-export const TeacherCalendarScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const TeacherCalendarScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const goHome = useBackToHome(navigation, 'Teacher');
+  const fromNotification = Boolean(route?.params?.fromNotification);
   const [events, setEvents] = useState<CalendarEventItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -118,7 +119,8 @@ export const TeacherCalendarScreen: React.FC<{ navigation: any }> = ({ navigatio
     <View style={styles.container}>
       <OrganizationHeader
         title="Academic Calendar"
-        showBack={false}
+        showBack={fromNotification}
+        onBack={fromNotification ? goHome : undefined}
         onNotificationPress={() => navigation.navigate('TeacherNotifications')}
         onProfilePress={() => navigation.navigate('TeacherProfile')}
       />

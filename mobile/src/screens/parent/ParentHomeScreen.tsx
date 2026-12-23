@@ -114,19 +114,28 @@ export const ParentHomeScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           ? studentData.absent_records
           : [];
 
-        const calcResult = attendanceService.calculateParentAttendance({
-          startDate,
+        const todayCalc = attendanceService.calculateParentAttendance({
+          startDate: reportRes?.summary ? new Date() : startDate,
           endDate: new Date(),
           absentRecords,
           holidays,
         });
-        const todayRec = calcResult.daily_records[0];
-        setAttendanceSummary({
-          presentCount: calcResult.present_days,
-          totalCount: calcResult.total_working_days,
-          percentage: calcResult.attendance_percentage,
-          todayStatus: todayRec?.status || 'PRESENT',
-        });
+        const todayRec = todayCalc.daily_records[0];
+        if (reportRes?.summary) {
+          setAttendanceSummary({
+            presentCount: Number(reportRes.summary.present_days || 0),
+            totalCount: Number(reportRes.summary.total_working_days || 0),
+            percentage: Number(reportRes.summary.attendance_percentage ?? 100),
+            todayStatus: todayRec?.status || 'PRESENT',
+          });
+        } else {
+          setAttendanceSummary({
+            presentCount: todayCalc.present_days,
+            totalCount: todayCalc.total_working_days,
+            percentage: todayCalc.attendance_percentage,
+            todayStatus: todayRec?.status || 'PRESENT',
+          });
+        }
       } catch {}
 
       // 2. Timetable
