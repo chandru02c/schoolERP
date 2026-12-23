@@ -15,8 +15,8 @@
     },
     "android": {
       "package": "com.fluvyntech.school",
-      "versionCode": 6,
-      "googleServicesFile": "./src/google-services.json",
+      "versionCode": 7,
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/logo.png",
         "backgroundColor": "#163B88"

@@ -318,16 +318,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           } as ParentUser;
         }
 
+        await storage.saveUserSession(fullUser);
+
         setUser(fullUser);
         setRole(userType);
         setToken(fullUser.token || null);
         setIsAuthenticated(true);
 
-        await storage.saveUserSession(fullUser);
-
-        // Register device token with backend immediately upon successful login
+        // Request notification permission (if needed) and register device token immediately
+        // after successful login without blocking navigation or failing login if denied.
         notificationService.registerDeviceTokenWithBackend(fullUser).catch((err) => {
-          console.warn('[AuthProvider] FCM registration warning on login:', err?.message);
+          console.warn('[AuthProvider] Push token registration warning on login:', err?.message);
         });
 
         setIsLoading(false);

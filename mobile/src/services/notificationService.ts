@@ -12,7 +12,7 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { api } from './api';
 import storage from '../storage';
 
@@ -77,6 +77,8 @@ const STORAGE_KEY_TOKEN = '@school_erp_fcm_token';
 const STORAGE_KEY_LAST_SYNC = '@school_erp_notifs_last_sync';
 
 let inFlightPushRegistration: Promise<string | null> | null = null;
+const inFlightBackendRegistrations = new Map<string, Promise<boolean>>();
+let lastPermissionStatus: string = 'undetermined';
 
 const isDummyPushToken = (token?: string | null): boolean =>
   !token ||
@@ -86,8 +88,27 @@ const isDummyPushToken = (token?: string | null): boolean =>
   token.startsWith('sim_token_') ||
   token.trim().length === 0;
 
+async function ensureDefaultAndroidChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    await Notifications.setNotificationChannelAsync('default', {
+      name: 'default',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#163B88',
+      sound: 'default',
+      enableVibrate: true,
+      showBadge: true,
+    });
+    console.log('[NotificationService] Android notification channel initialized.');
+  } catch (err: any) {
+    console.warn('[NotificationService] Error creating notification channel:', err?.message);
+  }
+}
+
 /**
- * Registers the physical device for Expo push notifications and returns the real ExponentPushToken[...].
+ * Requests notification permission if needed, then acquires the real ExponentPushToken[...]
+ * on a physical device. Returns null gracefully when permission is denied or unavailable.
  */
 async function performPushNotificationRegistration(): Promise<string | null> {
   if (Platform.OS === 'web') return null;
@@ -98,41 +119,46 @@ async function performPushNotificationRegistration(): Promise<string | null> {
     await storage.removeItem(STORAGE_KEY_TOKEN);
   }
 
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', {
-      name: 'default',
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#163B88',
-      sound: 'default',
-      enableVibrate: true,
-      showBadge: true,
-    });
-  }
+  await ensureDefaultAndroidChannel();
 
   if (!Device.isDevice) {
     console.warn('[PushNotifications] Must use physical device for Push Notifications');
     return null;
   }
 
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
-  if (existingStatus !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
+  let finalStatus: string = 'undetermined';
+  try {
+    const existingPerm = await Notifications.getPermissionsAsync();
+    finalStatus = existingPerm.status;
+
+    if (existingPerm.status !== 'granted' && existingPerm.canAskAgain !== false) {
+      const requestedPerm = await Notifications.requestPermissionsAsync({
+        ios: {
+          allowAlert: true,
+          allowBadge: true,
+          allowSound: true,
+        },
+      });
+      finalStatus = requestedPerm.status;
+    }
+  } catch (permErr: any) {
+    console.warn('[PushNotifications] Permission request error:', permErr?.message);
+    lastPermissionStatus = 'undetermined';
+    return null;
   }
 
+  lastPermissionStatus = finalStatus;
+  console.log('[PushNotifications] Notification permission status:', finalStatus);
+
   if (finalStatus !== 'granted') {
-    console.warn('[PushNotifications] Failed to get push notification permissions! Status:', finalStatus);
+    console.warn('[PushNotifications] Notification permission not granted; skipping token registration.');
     return null;
   }
 
   const projectId =
     Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
   if (!projectId) {
-    const errMsg = 'EAS projectId is missing in Expo configuration.';
-    console.error('[PushNotifications]', errMsg);
-    Alert.alert('Push Notification Error', errMsg);
+    console.error('[PushNotifications] EAS projectId is missing in Expo configuration.');
     return null;
   }
 
@@ -146,9 +172,7 @@ async function performPushNotificationRegistration(): Promise<string | null> {
     }
     return null;
   } catch (err: any) {
-    const errMsg = err?.message || String(err);
-    console.error('[PushNotifications] getExpoPushTokenAsync failed:', errMsg);
-    Alert.alert('Push Notification Error', errMsg);
+    console.error('[PushNotifications] getExpoPushTokenAsync failed:', err?.message || String(err));
     return null;
   }
 }
@@ -167,22 +191,7 @@ export const notificationService = {
    * Initializes notification channel for Android (required for FCM push delivery)
    */
   async setupNotificationChannel(): Promise<void> {
-    if (Platform.OS === 'android') {
-      try {
-        await Notifications.setNotificationChannelAsync('default', {
-          name: 'default',
-          importance: Notifications.AndroidImportance.MAX,
-          vibrationPattern: [0, 250, 250, 250],
-          lightColor: '#163B88',
-          sound: 'default',
-          enableVibrate: true,
-          showBadge: true,
-        });
-        console.log('[NotificationService] Android notification channel initialized.');
-      } catch (err: any) {
-        console.warn('[NotificationService] Error creating notification channel:', err?.message);
-      }
-    }
+    await ensureDefaultAndroidChannel();
   },
 
   /**
@@ -196,70 +205,112 @@ export const notificationService = {
    * Registers or updates the real ExponentPushToken in backend database for the logged-in user.
    */
   async registerDeviceTokenWithBackend(userParam?: any, retryCount = 0): Promise<boolean> {
-    try {
-      const authCtx = await resolveNotificationAuthContext(userParam);
-      if (!authCtx) {
-        console.log('[NotificationService] Missing org_id or user session for device token registration.');
-        return false;
-      }
-      const { user, orgId, userId, roleType } = authCtx;
-
-      const expoToken = await registerForPushNotificationsAsync();
-      const cachedToken = await storage.getItem<string>(STORAGE_KEY_TOKEN);
-      const fcmToken = !isDummyPushToken(expoToken)
-        ? expoToken
-        : !isDummyPushToken(cachedToken)
-        ? cachedToken
-        : null;
-
-      if (!fcmToken) {
-        console.warn(`[NotificationService] Unable to resolve valid Expo push token for user ${user?.id}.`);
-        return false;
-      }
-
-      const payload = {
-        action: 'REGISTER_DEVICE_TOKEN',
-        org_id: orgId,
-        user_id: userId,
-        role_type: roleType,
-        fcm_token: fcmToken,
-        device_type: Platform.OS.toUpperCase(),
-        device_model:
-          Constants?.deviceName ||
-          Platform.select({ ios: 'Apple Device', android: 'Android Device', default: 'Mobile Device' }),
-        app_version: Constants?.expoConfig?.version || '1.0.0',
-      };
-
-      console.log('[NotificationService] Registering device token with backend:', {
-        org_id: orgId,
-        user_id: userId,
-        role_type: roleType,
-        fcm_token: fcmToken.substring(0, 25) + '...',
-      });
-
-      // Primary call to API Gateway POST /notifications/device-token
-      const response = await api.post('/notifications/device-token', payload, {
-        headers: {
-          org_id: String(orgId),
-          'x-org-id': String(orgId),
-          'x-user-id': String(userId),
-          'x-user-type': roleType,
-        },
-      });
-
-      const isSuccess = Boolean(response?.data?.success);
-      console.log('[NotificationService] Backend registration response:', response?.data?.message || 'Success');
-      return isSuccess;
-    } catch (err: any) {
-      console.warn(`[NotificationService] Error registering device token (attempt ${retryCount + 1}):`, err?.message);
-      // Auto-retry up to 2 times if network or gateway was temporarily unavailable
-      if (retryCount < 2) {
-        setTimeout(() => {
-          this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
-        }, 2500);
-      }
+    const authCtx = await resolveNotificationAuthContext(userParam);
+    if (!authCtx) {
+      console.log('[NotificationService] Missing org_id or user session for device token registration.');
       return false;
     }
+    const { user, orgId, userId, roleType } = authCtx;
+    const dedupeKey = `${orgId}:${roleType}:${userId}`;
+
+    // Deduplicate concurrent registration calls (e.g., AuthContext.login + HomeScreen mount)
+    if (retryCount === 0 && inFlightBackendRegistrations.has(dedupeKey)) {
+      return inFlightBackendRegistrations.get(dedupeKey)!;
+    }
+
+    const task = (async (): Promise<boolean> => {
+      try {
+        const expoToken = await registerForPushNotificationsAsync();
+
+        // Do not register a stale cached token when notification permission is denied
+        if (lastPermissionStatus !== 'granted') {
+          console.log('[NotificationService] Skipping device token API call because permission is:', lastPermissionStatus);
+          return false;
+        }
+
+        const cachedToken = await storage.getItem<string>(STORAGE_KEY_TOKEN);
+        const fcmToken = !isDummyPushToken(expoToken)
+          ? expoToken
+          : !isDummyPushToken(cachedToken)
+          ? cachedToken
+          : null;
+
+        if (!fcmToken) {
+          console.warn(
+            `[NotificationService] Unable to resolve valid Expo push token for user ${user?.id} (attempt ${retryCount + 1}).`
+          );
+          if (Device.isDevice && retryCount < 2) {
+            setTimeout(() => {
+              this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
+            }, 2500);
+          }
+          return false;
+        }
+
+        const payload = {
+          action: 'REGISTER_DEVICE_TOKEN',
+          org_id: orgId,
+          user_id: userId,
+          role_type: roleType,
+          fcm_token: fcmToken,
+          device_type: Platform.OS.toUpperCase(),
+          device_model: String(
+            Constants?.deviceName ||
+              Platform.select({ ios: 'Apple Device', android: 'Android Device', default: 'Mobile Device' })
+          ).slice(0, 100),
+          app_version: String(Constants?.expoConfig?.version || '1.0.0').slice(0, 50),
+        };
+
+        console.log('[NotificationService] Registering device token with backend:', {
+          org_id: orgId,
+          user_id: userId,
+          role_type: roleType,
+          fcm_token: fcmToken.substring(0, 25) + '...',
+        });
+
+        // Primary call to API Gateway POST /notifications/device-token
+        const response = await api.post('/notifications/device-token', payload, {
+          headers: {
+            org_id: String(orgId),
+            'x-org-id': String(orgId),
+            'x-user-id': String(userId),
+            'x-user-type': roleType,
+          },
+        });
+
+        const isSuccess = Boolean(response?.data?.success);
+        console.log('[NotificationService] Backend registration response:', {
+          status: response?.status,
+          success: isSuccess,
+          message: response?.data?.message || 'Success',
+        });
+        return isSuccess;
+      } catch (err: any) {
+        console.warn(`[NotificationService] Error registering device token (attempt ${retryCount + 1}):`, {
+          message: err?.message,
+          status: err?.response?.status ?? null,
+          data: err?.response?.data ?? null,
+        });
+        // Auto-retry up to 2 times if network or gateway was temporarily unavailable
+        if (retryCount < 2) {
+          setTimeout(() => {
+            this.registerDeviceTokenWithBackend(userParam, retryCount + 1).catch(() => {});
+          }, 2500);
+        }
+        return false;
+      }
+    })();
+
+    if (retryCount === 0) {
+      inFlightBackendRegistrations.set(dedupeKey, task);
+      task.finally(() => {
+        if (inFlightBackendRegistrations.get(dedupeKey) === task) {
+          inFlightBackendRegistrations.delete(dedupeKey);
+        }
+      });
+    }
+
+    return task;
   },
 
   /**
