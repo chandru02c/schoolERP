@@ -99,6 +99,7 @@ async function ensureDefaultAndroidChannel(): Promise<void> {
       sound: 'default',
       enableVibrate: true,
       showBadge: true,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     });
     console.log('[NotificationService] Android notification channel initialized.');
   } catch (err: any) {
