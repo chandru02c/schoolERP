@@ -25,7 +25,6 @@ import {
   Avatar,
 } from '@mui/material';
 import {
-  Add as AddIcon,
   FormatListBulleted as ListIcon,
   School as StudentIcon,
   CheckCircle as ActiveIcon,
@@ -108,18 +107,6 @@ const StudentDashboardPage: React.FC = () => {
           >
             Student List
           </Button>
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => navigate(`/admin/${teacherId}/student/create`)}
-            sx={{
-              background: 'linear-gradient(135deg, #1976D2, #0D47A1)',
-              borderRadius: 2,
-              boxShadow: '0 4px 14px rgba(25,118,210,0.3)',
-            }}
-          >
-            Add Student
-          </Button>
         </Box>
       </Box>
 
@@ -180,15 +167,6 @@ const StudentDashboardPage: React.FC = () => {
                 Quick Actions
               </Typography>
               <Box display="flex" flexDirection="column" gap={1.5}>
-                <Button
-                  fullWidth
-                  variant="outlined"
-                  startIcon={<AddIcon />}
-                  onClick={() => navigate(`/admin/${teacherId}/student/create`)}
-                  sx={{ py: 1.2, justifyContent: 'flex-start', borderRadius: 2 }}
-                >
-                  Register New Student
-                </Button>
                 <Button
                   fullWidth
                   variant="outlined"

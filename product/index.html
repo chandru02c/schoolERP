@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>One-organization School ERP | Connected School Management Platform</title>
+    <meta
+      name="description"
+      content="Manage admissions, academics, students, teachers, attendance, examinations, fees, and parent communication through One-organization — one connected School ERP platform with Admin & Teacher web portals and mobile apps."
+    />
+    <meta name="theme-color" content="#0D1B3E" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="One-organization School ERP" />
+    <meta property="og:title" content="One-organization School ERP | Connected School Management Platform" />
+    <meta
+      property="og:description"
+      content="One smart platform for admissions, Academic Year Management, attendance, fees tracking, exams, report cards, and connected Teacher & Parent mobile apps."
+    />
+    <meta property="og:image" content="/images/one-org-logo.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="One-organization School ERP" />
+    <meta
+      name="twitter:description"
+      content="Manage admissions, academics, attendance, exams, fees, and parent communication in one connected School ERP."
+    />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/images/one-org-logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('one-org-theme');
+          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (stored === 'dark' || (!stored && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "One-organization School ERP",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Web, Android, iOS",
+        "description": "Connected School ERP platform with Admin Web Portal, Teacher Web Portal, and unified Teacher & Parent mobile application powered by Academic Year Management."
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
